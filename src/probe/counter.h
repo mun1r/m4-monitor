@@ -9,6 +9,7 @@
 typedef struct {
     uint64_t id;
     uint64_t base_in, base_out, prev_in, prev_out;
+    uint64_t fin_in, fin_out; /* finalized segments, for per-entity session */
     int64_t rate_in, rate_out; /* bytes/s, -1 unavailable */
 } ProbeEnt;
 

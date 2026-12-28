@@ -161,9 +161,11 @@ static void publish_network(NetIface *ifaces, int n, double now) {
         if (e) {
             eth_down = e->rate_in; eth_up = e->rate_out;
             if (e->prev_in >= e->base_in)
-                eth_sess_down = clamp_i64(e->prev_in - e->base_in);
+                eth_sess_down = clamp_i64(probe_sat_add(e->fin_in,
+                    e->prev_in - e->base_in));
             if (e->prev_out >= e->base_out)
-                eth_sess_up = clamp_i64(e->prev_out - e->base_out);
+                eth_sess_up = clamp_i64(probe_sat_add(e->fin_out,
+                    e->prev_out - e->base_out));
         }
     }
     if (wifi_idx >= 0) {
@@ -172,9 +174,11 @@ static void publish_network(NetIface *ifaces, int n, double now) {
         if (e) {
             wifi_down = e->rate_in; wifi_up = e->rate_out;
             if (e->prev_in >= e->base_in)
-                wifi_sess_down = clamp_i64(e->prev_in - e->base_in);
+                wifi_sess_down = clamp_i64(probe_sat_add(e->fin_in,
+                    e->prev_in - e->base_in));
             if (e->prev_out >= e->base_out)
-                wifi_sess_up = clamp_i64(e->prev_out - e->base_out);
+                wifi_sess_up = clamp_i64(probe_sat_add(e->fin_out,
+                    e->prev_out - e->base_out));
         }
     }
     int ip_due = (now - last_ip_refresh >= 30.0) ||
@@ -234,12 +238,12 @@ static void classify_store(const char *name, int type, double now) {
     e->type = type;
     e->expiry = now + ttl;
 }
-static void classify_batch(double now) {
-    if (now - last_type_batch < 30.0) return;
+static int classify_batch(double now) {
+    if (now - last_type_batch < 30.0) return 0;
     last_type_batch = now;
     diag_classify_count++;
     CFArrayRef ifaces = SCNetworkInterfaceCopyAll();
-    if (!ifaces) return;
+    if (!ifaces) return 0;
     CFIndex count = CFArrayGetCount(ifaces);
     for (CFIndex i = 0; i < count; i++) {
         SCNetworkInterfaceRef iface =
@@ -256,6 +260,7 @@ static void classify_batch(double now) {
         classify_store(name, t, now);
     }
     CFRelease(ifaces);
+    return 1;
 }
 
 /* Interface name by index, revalidated every 60 s. if_indextoname()
@@ -369,10 +374,10 @@ int64_t probe_network_refresh(void) {
         return 0;
     }
     if (need_classify) {
-        classify_batch(now);
+        int batch_ran = classify_batch(now);
         for (int i = 0; i < n; i++) {
             ifaces[i].type = classify_lookup(ifaces[i].name, now);
-            if (ifaces[i].type == 0) {
+            if (ifaces[i].type == 0 && batch_ran) {
                 /* Absent from the SC list: negative-cache as other for
                  * 60 s instead of retriggering a batch every tick. */
                 ifaces[i].type = 3;

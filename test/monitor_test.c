@@ -390,12 +390,12 @@ static void test_high_load_no_dangling_and_fit(void) {
     assert(contains(plain, "75.0°*"));
     assert(contains(plain, "comp 2.8 GB"));
 
-    /* Full: DCS hidden when < 0, shown when >= 0, SMART wear 0% instead of used 0% */
+    /* Full: DCS row always present (-- when unavailable), SMART wear 0% instead of used 0% */
     s.compact = false;
     sb_init(&sb, fbuf, sizeof(fbuf));
     render_frame(&s, 120, 30, &sb);
     strip_ansi(sb.data, plain, sizeof(plain));
-    assert(!contains(plain, "DCS    "));
+    assert(contains(plain, "DCS    "));
     assert(contains(plain, "wear 0%"));
     assert(!contains(plain, "used 0%"));
 
