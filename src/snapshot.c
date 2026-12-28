@@ -42,9 +42,13 @@ Snapshot snapshot_empty(void) {
     }
     s.mem_used = s.mem_app = s.mem_wired = s.mem_compressed = s.mem_cache = s.mem_free = -1;
     s.memory_pressure = -1;
+    s.swap_used = s.swap_total = -1;
+    s.processes = s.threads = -1;
     s.net_down = s.net_up = s.net_sess_down = s.net_sess_up = -1;
     s.eth_down = s.eth_up = s.eth_sess_down = s.eth_sess_up = -1;
+    s.eth_link_bps = -1;
     s.wifi_down = s.wifi_up = s.wifi_sess_down = s.wifi_sess_up = -1;
+    s.wifi_link_bps = -1;
     s.disk_read = s.disk_write = s.disk_sess_read = s.disk_sess_write = -1;
     s.root_total = s.root_used = s.root_avail = -1;
     s.temp_p = s.temp_e = s.temp_gpu = s.temp_soc = s.temp_pmu2 = s.temp_ssd = -1;
@@ -104,6 +108,12 @@ Snapshot sample_live(SampleMask mask, bool force_thermal) {
         int64_t mp = probe_memory_pressure_level();
         s.memory_pressure = (mp == 1 || mp == 2 || mp == 4) ? mp : -1;
     }
+    s.swap_used = valid_nonneg(probe_swap_used_bytes());
+    s.swap_total = valid_nonneg(probe_swap_total_bytes());
+    if (s.swap_total >= 0 && s.swap_used > s.swap_total)
+        s.swap_used = s.swap_total = -1; /* inconsistent pair: honest -- */
+    s.processes = valid_nonneg(probe_process_count());
+    s.threads = valid_nonneg(probe_thread_count());
     s.net_down = valid_nonneg(probe_net_down_bps());
     s.net_up = valid_nonneg(probe_net_up_bps());
     s.net_sess_down = valid_nonneg(probe_net_session_down_bytes());
@@ -114,12 +124,14 @@ Snapshot sample_live(SampleMask mask, bool force_thermal) {
     s.eth_up = valid_nonneg(probe_eth_up_bps());
     s.eth_sess_down = valid_nonneg(probe_eth_session_down_bytes());
     s.eth_sess_up = valid_nonneg(probe_eth_session_up_bytes());
+    s.eth_link_bps = valid_nonneg(probe_eth_link_speed_bps());
     copy_sampler_text(TEXT_WIFI_NAME, s.wifi_name);
     copy_sampler_text(TEXT_WIFI_IP, s.wifi_ip);
     s.wifi_down = valid_nonneg(probe_wifi_down_bps());
     s.wifi_up = valid_nonneg(probe_wifi_up_bps());
     s.wifi_sess_down = valid_nonneg(probe_wifi_session_down_bytes());
     s.wifi_sess_up = valid_nonneg(probe_wifi_session_up_bytes());
+    s.wifi_link_bps = valid_nonneg(probe_wifi_link_speed_bps());
     s.disk_read = valid_nonneg(probe_disk_read_bps());
     s.disk_write = valid_nonneg(probe_disk_write_bps());
     s.disk_sess_read = valid_nonneg(probe_disk_session_read_bytes());
@@ -325,6 +337,33 @@ const char *format_memory_pressure(int64_t level) {
     }
 }
 
+/* Link speed in decimal SI units (Apple standard): 1 Gbps = 1e9 bit/s.
+ * Whole Gbps/Mbps print without a fraction (1 Gbps, 866 Mbps); other
+ * Gbps values keep one decimal (2.5 Gbps). */
+const char *format_link_speed(int64_t bps, char *buf, size_t cap) {
+    if (bps <= 0) return fmt_dash(buf, cap);
+    StrBuf sb = fmt_sb(buf, cap);
+    if (bps >= 1000000000LL) {
+        int64_t tenth = (bps + 50000000LL) / 100000000LL;
+        sb_put_u64(&sb, (uint64_t)(tenth / 10));
+        if (tenth % 10 != 0) {
+            sb_putc(&sb, '.');
+            sb_putc(&sb, (char)('0' + (tenth % 10)));
+        }
+        sb_puts(&sb, " Gbps");
+    } else if (bps >= 1000000LL) {
+        sb_put_u64(&sb, (uint64_t)((bps + 500000LL) / 1000000LL));
+        sb_puts(&sb, " Mbps");
+    } else if (bps >= 1000LL) {
+        sb_put_u64(&sb, (uint64_t)((bps + 500LL) / 1000LL));
+        sb_puts(&sb, " Kbps");
+    } else {
+        sb_put_u64(&sb, (uint64_t)bps);
+        sb_puts(&sb, " bps");
+    }
+    return buf;
+}
+
 const char *format_tb_x100(int64_t x100, char *buf, size_t cap) {
     if (x100 < 0) return fmt_dash(buf, cap);
     char tmp[32];
@@ -464,6 +503,9 @@ void snapshot_text(const Snapshot *s, StrBuf *out) {
     else sb_puts(out, "uptime_seconds: --\n");
     sb_printf(out, "load_average: %s\n",
         format_loadavg(s->load_1m_x100, s->load_5m_x100, s->load_15m_x100, b1, sizeof(b1)));
+    sb_printf(out, "processes: %s threads: %s\n",
+        fmt_opt_i64(s->processes, b1, sizeof(b1)),
+        fmt_opt_i64(s->threads, b2, sizeof(b2)));
     sb_printf(out, "cpu_percent: %s\n", format_percent_x10(s->cpu_x10, b1, sizeof(b1)));
     if (s->core_count > 0) {
         if (s->p_cores > 0 || s->e_cores > 0) {
@@ -497,6 +539,9 @@ void snapshot_text(const Snapshot *s, StrBuf *out) {
             format_memory_pressure(s->memory_pressure), s->memory_pressure);
     else
         sb_puts(out, "memory_pressure: --\n");
+    sb_printf(out, "swap_used: %s / %s\n",
+        format_bytes(s->swap_used, b1, sizeof(b1)),
+        format_bytes(s->swap_total, b2, sizeof(b2)));
     sb_printf(out, "network: down %s up %s session down %s up %s\n",
         format_rate(s->net_down, b1, sizeof(b1)),
         format_rate(s->net_up, b2, sizeof(b2)),
@@ -505,22 +550,24 @@ void snapshot_text(const Snapshot *s, StrBuf *out) {
     if (s->eth_name[0] == '\0') {
         sb_puts(out, "ethernet: --\n");
     } else {
-        sb_printf(out, "ethernet: %s %s down %s up %s session down %s up %s\n",
+        sb_printf(out, "ethernet: %s %s down %s up %s session down %s up %s link_speed %s\n",
             s->eth_name, s->eth_ip[0] ? s->eth_ip : "--",
             format_rate(s->eth_down, b1, sizeof(b1)),
             format_rate(s->eth_up, b2, sizeof(b2)),
             format_bytes(s->eth_sess_down, b3, sizeof(b3)),
-            format_bytes(s->eth_sess_up, b4, sizeof(b4)));
+            format_bytes(s->eth_sess_up, b4, sizeof(b4)),
+            format_link_speed(s->eth_link_bps, b5, sizeof(b5)));
     }
     if (s->wifi_name[0] == '\0') {
         sb_puts(out, "wifi: --\n");
     } else {
-        sb_printf(out, "wifi: %s %s down %s up %s session down %s up %s\n",
+        sb_printf(out, "wifi: %s %s down %s up %s session down %s up %s link_speed %s\n",
             s->wifi_name, s->wifi_ip[0] ? s->wifi_ip : "--",
             format_rate(s->wifi_down, b1, sizeof(b1)),
             format_rate(s->wifi_up, b2, sizeof(b2)),
             format_bytes(s->wifi_sess_down, b3, sizeof(b3)),
-            format_bytes(s->wifi_sess_up, b4, sizeof(b4)));
+            format_bytes(s->wifi_sess_up, b4, sizeof(b4)),
+            format_link_speed(s->wifi_link_bps, b5, sizeof(b5)));
     }
     sb_printf(out, "disk: read %s write %s session read %s write %s\n",
         format_rate(s->disk_read, b1, sizeof(b1)),
@@ -574,7 +621,9 @@ void snapshot_json(const Snapshot *s, StrBuf *out) {
     sb_json_x100(out, s->load_1m_x100); sb_putc(out, ',');
     sb_json_x100(out, s->load_5m_x100); sb_putc(out, ',');
     sb_json_x100(out, s->load_15m_x100);
-    sb_puts(out, "],\"cpu_percent\":"); sb_json_x10(out, s->cpu_x10);
+    sb_puts(out, "],\"processes\":"); sb_json_i64(out, s->processes);
+    sb_puts(out, ",\"threads\":"); sb_json_i64(out, s->threads);
+    sb_puts(out, ",\"cpu_percent\":"); sb_json_x10(out, s->cpu_x10);
     sb_puts(out, ",\"cpu_p_percent\":"); sb_json_x10(out, s->cpu_p_x10);
     sb_puts(out, ",\"cpu_e_percent\":"); sb_json_x10(out, s->cpu_e_x10);
     sb_puts(out, ",\"cpu_cores\":[");
@@ -601,6 +650,8 @@ void snapshot_json(const Snapshot *s, StrBuf *out) {
     if (s->memory_pressure > 0) sb_printf(out, "\"%s\"", format_memory_pressure(s->memory_pressure));
     else sb_puts(out, "null");
     sb_puts(out, ",\"memory_pressure_level\":"); sb_json_i64(out, s->memory_pressure);
+    sb_puts(out, ",\"swap_used_bytes\":"); sb_json_i64(out, s->swap_used);
+    sb_puts(out, ",\"swap_total_bytes\":"); sb_json_i64(out, s->swap_total);
     sb_puts(out, ",\"network_down_bps\":"); sb_json_i64(out, s->net_down);
     sb_puts(out, ",\"network_up_bps\":"); sb_json_i64(out, s->net_up);
     sb_puts(out, ",\"network_session_down_bytes\":"); sb_json_i64(out, s->net_sess_down);
@@ -611,12 +662,14 @@ void snapshot_json(const Snapshot *s, StrBuf *out) {
     sb_puts(out, ",\"up_bps\":"); sb_json_i64(out, s->eth_up);
     sb_puts(out, ",\"session_down_bytes\":"); sb_json_i64(out, s->eth_sess_down);
     sb_puts(out, ",\"session_up_bytes\":"); sb_json_i64(out, s->eth_sess_up);
+    sb_puts(out, ",\"link_speed_bps\":"); sb_json_i64(out, s->eth_link_bps);
     sb_puts(out, "},\"wifi\":{\"interface\":"); append_json_str(out, s->wifi_name);
     sb_puts(out, ",\"ipv4\":"); append_json_str(out, s->wifi_ip);
     sb_puts(out, ",\"down_bps\":"); sb_json_i64(out, s->wifi_down);
     sb_puts(out, ",\"up_bps\":"); sb_json_i64(out, s->wifi_up);
     sb_puts(out, ",\"session_down_bytes\":"); sb_json_i64(out, s->wifi_sess_down);
     sb_puts(out, ",\"session_up_bytes\":"); sb_json_i64(out, s->wifi_sess_up);
+    sb_puts(out, ",\"link_speed_bps\":"); sb_json_i64(out, s->wifi_link_bps);
     sb_puts(out, "},\"disk_read_bps\":"); sb_json_i64(out, s->disk_read);
     sb_puts(out, ",\"disk_write_bps\":"); sb_json_i64(out, s->disk_write);
     sb_puts(out, ",\"disk_session_read_bytes\":"); sb_json_i64(out, s->disk_sess_read);

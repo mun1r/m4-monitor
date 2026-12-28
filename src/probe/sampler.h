@@ -44,6 +44,7 @@ int64_t probe_disk_session_read_bytes(void);
 int64_t probe_disk_session_write_bytes(void);
 int64_t probe_disk_write_bps(void);
 int64_t probe_eth_down_bps(void);
+int64_t probe_eth_link_speed_bps(void); /* IOKit IOLinkSpeed, -1 unavailable */
 int64_t probe_eth_session_down_bytes(void);
 int64_t probe_eth_session_up_bytes(void);
 int64_t probe_eth_up_bps(void);
@@ -74,6 +75,7 @@ int64_t probe_net_session_up_bytes(void);
 int64_t probe_net_up_bps(void);
 int64_t probe_network_refresh(void);
 int64_t probe_now_ms(void);
+int64_t probe_process_count(void); /* KERN_PROC_ALL entries, -1 unavailable */
 int64_t probe_power_adapter_mw(void);
 int64_t probe_power_system_mw(void);
 int64_t probe_root_available_bytes(void);
@@ -92,6 +94,9 @@ int64_t probe_smart_status_ok(void);
 int64_t probe_smart_temp_c_x10(void);
 int64_t probe_smart_wear_remaining(void);
 int64_t probe_smart_written_tb_x100(void);
+int64_t probe_swap_total_bytes(void); /* vm.swapusage, -1 unavailable */
+int64_t probe_swap_used_bytes(void);
+int64_t probe_thread_count(void); /* -1: no complete unprivileged total */
 int64_t probe_soc_ane_mw(void);
 int64_t probe_soc_cpu_mw(void);
 int64_t probe_soc_dcs_mw(void);
@@ -111,6 +116,7 @@ int64_t probe_total_memory_bytes(void);
 int64_t probe_uptime_seconds(void);
 int64_t probe_wait_ms(int64_t ms);
 int64_t probe_wifi_down_bps(void);
+int64_t probe_wifi_link_speed_bps(void); /* CoreWLAN transmitRate, -1 unavailable */
 int64_t probe_wifi_session_down_bytes(void);
 int64_t probe_wifi_session_up_bytes(void);
 int64_t probe_wifi_up_bps(void);

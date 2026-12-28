@@ -444,7 +444,10 @@ static uint32_t core_hex(uint8_t k) { return k == CORE_E ? INK_ECORE : INK_CPU; 
 
 /* ---- Full-mode panel builders ---- */
 static void build_cpu(Panel *p, const TuiState *s, bool detailed, bool tall, int64_t inner_w) {
-    panel_init(p, "CPU", "", INK_CPU);
+    char note[48] = "";
+    if (s->snap.processes >= 0)
+        snprintf(note, sizeof(note), "Processes %" PRId64, s->snap.processes);
+    panel_init(p, "CPU", note, INK_CPU);
     char b1[32], b2[32], b3[32], b4[32], b5[32], b6[32], suffix[128];
     pad_left(format_percent_x10(s->snap.cpu_x10, b1, sizeof(b1)), 5, b2, sizeof(b2));
     if (s->snap.p_cores > 0 || s->snap.e_cores > 0) {
@@ -565,12 +568,19 @@ static void build_memory(Panel *p, const TuiState *s, bool detailed, int64_t inn
         if (l2) {
             line_append_kv(l2, s, "Memory Pressure ",
                 format_memory_pressure(s->snap.memory_pressure), false, 0, false);
+            snprintf(val, sizeof(val), "%s / %s",
+                format_bytes(s->snap.swap_used, b1, sizeof(b1)),
+                format_bytes(s->snap.swap_total, b2, sizeof(b2)));
+            line_append_kv(l2, s, "  Swap Used ", val, false, 0, false);
             line_append_kv(l2, s, "  Cached Files ", format_bytes(s->snap.mem_cache, b1, sizeof(b1)), false, 0, false);
-            line_append_kv(l2, s, "  Free ", format_bytes(s->snap.mem_free, b1, sizeof(b1)), false, 0, false);
         }
     } else if (l1) {
         line_append_kv(l1, s, "  Memory Pressure ",
             format_memory_pressure(s->snap.memory_pressure), false, 0, false);
+        snprintf(val, sizeof(val), "%s / %s",
+            format_bytes(s->snap.swap_used, b1, sizeof(b1)),
+            format_bytes(s->snap.swap_total, b2, sizeof(b2)));
+        line_append_kv(l1, s, "  Swap Used ", val, false, 0, false);
     }
 }
 
@@ -686,7 +696,21 @@ static void build_network(Panel *p, const TuiState *s, bool detailed, int64_t in
         snprintf(tmp, sizeof(tmp), "  %s ", up_s);
         line_append_kv(l2, s, tmp, format_bytes(s->snap.net_sess_up, b1, sizeof(b1)), false, 0, false);
     }
-    if (detailed) panel_add_spark_line(p, s, &s->net_history, INK_NET, inner_w, s->interval_s, s->ascii ? " v" : " ↓");
+    if (detailed) {
+        Line *l3 = panel_add_line(p, inner_w);
+        if (l3) {
+            line_append_kv(l3, s, "Link Speed Ethernet ",
+                format_link_speed(s->snap.eth_link_bps, b1, sizeof(b1)), false, 0, false);
+            line_append_kv(l3, s, "  Wi-Fi ",
+                format_link_speed(s->snap.wifi_link_bps, b1, sizeof(b1)), false, 0, false);
+        }
+        panel_add_spark_line(p, s, &s->net_history, INK_NET, inner_w, s->interval_s, s->ascii ? " v" : " ↓");
+    } else if (l2) {
+        line_append_kv(l2, s, "  Link Ethernet ",
+            format_link_speed(s->snap.eth_link_bps, b1, sizeof(b1)), false, 0, false);
+        line_append_kv(l2, s, "  Wi-Fi ",
+            format_link_speed(s->snap.wifi_link_bps, b1, sizeof(b1)), false, 0, false);
+    }
     add_iface_line(p, s, "Ethernet", s->snap.eth_name, s->snap.eth_ip, s->snap.eth_down, s->snap.eth_up, inner_w);
     add_iface_line(p, s, "Wi-Fi", s->snap.wifi_name, s->snap.wifi_ip, s->snap.wifi_down, s->snap.wifi_up, inner_w);
 }
@@ -776,6 +800,10 @@ static void build_power(Panel *p, const TuiState *s, bool detailed, int64_t inne
     if (l1) {
         line_append_kv(l1, s, "System ", format_watts_mw(s->snap.power_system, b1, sizeof(b1)), true, INK_TEXT, true);
         line_append_kv(l1, s, "  Adapter ", format_watts_mw(s->snap.power_adapter, b1, sizeof(b1)), true, INK_TEXT, true);
+        char fan[32];
+        if (s->snap.fan_rpm < 0) snprintf(fan, sizeof(fan), "--");
+        else snprintf(fan, sizeof(fan), "%" PRId64 " RPM", s->snap.fan_rpm);
+        line_append_kv(l1, s, "  Fan ", fan, false, 0, false);
     }
     Line *l2 = panel_add_line(p, inner_w);
     if (l2) {
@@ -955,7 +983,7 @@ static void render_compact_frame(const TuiState *s, int64_t width, int64_t heigh
     if (content_w > width) content_w = width;
     if (content_w < 1) content_w = 1;
     int64_t inner_w = bordered ? (content_w > 4 ? content_w - 4 : 1) : content_w;
-    int64_t bar_w = inner_w >= 68 ? 10 : (inner_w >= 54 ? 8 : (inner_w >= 40 ? 6 : 4));
+    int64_t bar_w = inner_w >= 76 ? 10 : (inner_w >= 54 ? 8 : (inner_w >= 40 ? 6 : 4));
 
     const char *sep = s->ascii ? " | " : " · ";
     const char *dn = s->ascii ? "v" : "↓";
@@ -999,6 +1027,10 @@ static void render_compact_frame(const TuiState *s, int64_t width, int64_t heigh
             snprintf(tmp, sizeof(tmp), "  (%" PRId64 " CPUs)", s->snap.cpus);
             if (line_can_fit(r_cpu, utf8_cols(tmp))) line_dim(r_cpu, s, tmp);
         }
+        if (s->snap.processes >= 0) {
+            snprintf(tmp, sizeof(tmp), "%" PRId64, s->snap.processes);
+            line_append_kv(r_cpu, s, " Processes ", tmp, false, 0, false);
+        }
     }
     /* 2. GPU */
     Line *r_gpu = panel_add_line(card, inner_w);
@@ -1030,6 +1062,14 @@ static void render_compact_frame(const TuiState *s, int64_t width, int64_t heigh
             format_bytes(s->snap.mem_used, b1, sizeof(b1)),
             format_bytes(s->snap.total_memory, b2, sizeof(b2)));
         line_pri(r_mem, s, tmp);
+        snprintf(tmp, sizeof(tmp), "%s / %s",
+            format_bytes(s->snap.swap_used, b1, sizeof(b1)),
+            format_bytes(s->snap.swap_total, b2, sizeof(b2)));
+        snprintf(lbl, sizeof(lbl), "%sSwap Used ", sep);
+        line_append_kv(r_mem, s, lbl, tmp, false, 0, false);
+        snprintf(lbl, sizeof(lbl), "%sMemory Pressure ", sep);
+        line_append_kv(r_mem, s, lbl,
+            format_memory_pressure(s->snap.memory_pressure), false, 0, false);
         if (s->snap.mem_app >= 0 || s->snap.mem_wired >= 0) {
             snprintf(lbl, sizeof(lbl), "%sApp ", sep);
             if (line_append_kv(r_mem, s, lbl, format_bytes(s->snap.mem_app, b1, sizeof(b1)), false, 0, false)) {
@@ -1040,9 +1080,6 @@ static void render_compact_frame(const TuiState *s, int64_t width, int64_t heigh
                 }
             }
         }
-        snprintf(lbl, sizeof(lbl), "%sMemory Pressure ", sep);
-        line_append_kv(r_mem, s, lbl,
-            format_memory_pressure(s->snap.memory_pressure), false, 0, false);
     }
     /* 4. Network */
     Line *r_net = panel_add_line(card, inner_w);
@@ -1095,6 +1132,15 @@ static void render_compact_frame(const TuiState *s, int64_t width, int64_t heigh
             }
         }
     }
+    if (r_net) {
+        snprintf(lbl, sizeof(lbl), "%sLink Ethernet ", sep);
+        if (line_append_kv(r_net, s, lbl,
+                format_link_speed(s->snap.eth_link_bps, b1, sizeof(b1)), false, 0, false)) {
+            snprintf(lbl, sizeof(lbl), "%sWi-Fi ", sep);
+            line_append_kv(r_net, s, lbl,
+                format_link_speed(s->snap.wifi_link_bps, b1, sizeof(b1)), false, 0, false);
+        }
+    }
     /* 5. Disk */
     Line *r_dsk = panel_add_line(card, inner_w);
     if (r_dsk) {
@@ -1137,6 +1183,11 @@ static void render_compact_frame(const TuiState *s, int64_t width, int64_t heigh
             line_append_kv(r_pwr, s, lbl,
                 format_low_power_mode(s->snap.low_power_mode), false, 0, false);
         }
+        char fan[32];
+        if (s->snap.fan_rpm < 0) snprintf(fan, sizeof(fan), "--");
+        else snprintf(fan, sizeof(fan), "%" PRId64 " RPM", s->snap.fan_rpm);
+        snprintf(lbl, sizeof(lbl), "%sFan ", sep);
+        line_append_kv(r_pwr, s, lbl, fan, false, 0, false);
     }
     /* 7. SMART */
     Line *r_smt = panel_add_line(card, inner_w);
@@ -1201,10 +1252,10 @@ void render_frame(TuiState *s, int64_t width, int64_t height, StrBuf *frame) {
         return;
     }
     bool wide = width >= 100;
-    /* 6 verified panels: detailed needs 23 rows wide / 35 one-column
+    /* 6 verified panels: detailed needs 24 rows wide / 36 one-column
      * (+1 diag); below that stay in the shorter layout, no scroll. */
-    bool detailed = wide ? height >= 23 + (s->diag ? 1 : 0)
-                         : height >= 35 + (s->diag ? 1 : 0);
+    bool detailed = wide ? height >= 24 + (s->diag ? 1 : 0)
+                         : height >= 36 + (s->diag ? 1 : 0);
     bool tall = wide && detailed;
 
     int64_t eff_w = width > 140 ? 140 : width;

@@ -6,13 +6,13 @@ No `sudo` required.
 
 ## Features
 
-- **CPU**: total utilization, P-core / E-core cluster averages, load average (`1m 5m 15m`), and per-core usage mapped authoritatively from `IODeviceTree:/cpus` (`logical-cpu-id` + `cluster-type`) + `PROCESSOR_BASIC_INFO`
+- **CPU**: total utilization, Performance / Efficiency cluster averages, load average (`1m 5m 15m`), **Processes** count (`KERN_PROC_ALL` enumeration — complete, unlike `proc_listallpids`), and per-core usage mapped authoritatively from `IODeviceTree:/cpus` (`logical-cpu-id` + `cluster-type`) + `PROCESSOR_BASIC_INFO`. Thread total is not shown: no complete unprivileged source exists (`proc_pidinfo` fails for other users' processes), so a partial sum is never presented as a total (`threads: null` in JSON)
 - **GPU**: `IOAccelerator` device utilization, `Renderer %` / `Tiler %`, and `In use system memory`
-- **Memory**: Activity Monitor formula (`App + Wired + Compressed`) plus `Cached Files`, `Free`, and **Memory Pressure** (`kern.memorystatus_vm_pressure_level`: Normal/Warning/Critical)
-- **Network**: 64-bit `NET_RT_IFLIST2`, simultaneous Ethernet + Wi-Fi interface/IPv4/rate/session tracking
+- **Memory**: Activity Monitor formula (`App Memory + Wired Memory + Compressed`) plus `Cached Files`, **Swap Used** (`vm.swapusage`), and **Memory Pressure** (`kern.memorystatus_vm_pressure_level`: Normal/Warning/Critical)
+- **Network**: 64-bit `NET_RT_IFLIST2`, simultaneous Ethernet + Wi-Fi interface/IPv4/rate/session tracking, plus negotiated **Link Speed** (Ethernet: IOKit `IOLinkSpeed`; Wi-Fi: CoreWLAN `transmitRate`) in decimal Gbps/Mbps
 - **Disk & SMART**: physical `IOBlockStorageDriver` live read/write + session totals, root `statvfs` capacity & free space, internal NVMe SMART health/wear/TBW/temperature
-- **Power**: AppleSMC System (`PSTR`) & Adapter (`PDTR`/`PD0R`), plus Apple-standard **Thermal State** (`NSProcessInfo.thermalState`: Nominal/Fair/Serious/Critical) and **Low Power Mode** (`NSProcessInfo.isLowPowerModeEnabled`)
-- **TUI shows verified metrics only**: raw temperatures/fan and the AppleCLPC SoC breakdown are not displayed (source identity not proven); they remain in `--snapshot`/`--json` raw data. Thermal State, Low Power Mode, and Memory Pressure are Apple-defined states, shown with Apple labels
+- **Power**: AppleSMC System (`PSTR`), Adapter (`PDTR`/`PD0R`), and **Fan** RPM, plus Apple-standard **Thermal State** (`NSProcessInfo.thermalState`: Nominal/Fair/Serious/Critical) and **Low Power Mode** (`NSProcessInfo.isLowPowerModeEnabled`)
+- **TUI shows verified metrics only**: raw temperatures and the AppleCLPC SoC breakdown are not displayed (source identity not proven); they remain in `--snapshot`/`--json` raw data. Thermal State, Low Power Mode, Memory Pressure, Swap Used, Processes, Link Speed, and Fan RPM are Apple-defined or directly measured, shown with Apple labels and decimal units
 - **Zero-allocation ANSI TUI**: Tokyo Night palette, neutral rounded borders, sub-cell eighth-block bars (`▏..█`), right-aligned sparklines with baseline, responsive 2-column / 1-column / compact card (`--compact` / `-c`, or auto-compact below 19 rows, below 56 columns, or one-column below 21 rows; `c` overrides explicitly) / tall layouts, synchronized frame output (`\x1b[?2026h`) for zero flicker, live shortcuts (`c` compact/full, `Space`/`p` pause/resume, `+`/`-` adjust interval 1–10s, `q`/`Q`/`Ctrl-C` clean exit with terminal restore), `NO_COLOR` & `TERM=dumb`/SSH ASCII fallback
 - **CLI**: `--snapshot` (plain text) and `--json` (escaped JSON, `null` for unavailable metrics)
 
@@ -52,11 +52,12 @@ m4-monitor --help           # All options and composable diagnostic isolation fl
 ## Accuracy Notes
 
 - **Refresh cadence**: CPU/GPU/memory/disk/network follow `--interval` (default 2 s); **power refreshes every 6 s**, SMART every 60 s. Sparkline labels reflect the actual visible history window.
-- **Verified-only TUI**: six panels (CPU/GPU/Memory | Network/Disk/Power); detailed layout from 23 rows wide / 35 rows one-column.
+- **Verified-only TUI**: six panels (CPU/GPU/Memory | Network/Disk/Power); detailed layout from 24 rows wide / 36 rows one-column.
 - **Unavailable metrics**: displayed as `--` with a hollow `┄` bar track, never a fake `0`.
 - **Session totals**: count only while running and awake; bytes transferred during pause (>15 s) or sleep are excluded, and rates show `--` once after resume/wake while a new baseline forms.
 - **Storage `used`**: `total - available` from `statvfs` (df-style), which **includes APFS purgeable space** and can differ from Finder.
-- **Network**: Ethernet/Wi-Fi rows prefer the default-route primary interface, then the lowest BSD name; totals refuse partial sums when an interface cannot be identified.
+- **Network**: Ethernet/Wi-Fi rows prefer the default-route primary interface, then the lowest BSD name; totals refuse partial sums when an interface cannot be identified. Link Speed is the negotiated rate, not measured throughput (Ethernet refreshed every 10 s, Wi-Fi every 5 s, or on interface change).
+- **Processes/Swap cadence**: process enumeration and swap refresh at most every 2 s.
 
 ## Project Layout
 
