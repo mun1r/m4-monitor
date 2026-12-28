@@ -503,6 +503,8 @@ static int fill_smart_state(const ProbeNVMeSMARTData *raw,
     smart_spare_threshold = threshold;
     smart_media_errors = raw->MEDIA_ERRORS[1] != 0
         ? INT64_MAX : clamp_i64(raw->MEDIA_ERRORS[0]);
+    /* Composite health policy (not a single raw NVMe flag): OK requires no
+     * critical warning, zero media errors, spare >= threshold, and used < 100%. */
     smart_status_ok = smart_critical_warning == 0 &&
                       smart_media_errors == 0 && spare >= threshold &&
                       used < 100 ? 1 : 0;

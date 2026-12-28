@@ -37,6 +37,11 @@ WifiRadio probe_wifi_radio(void) { return wifi_radio; }
 
 static int64_t eth_link_bps = -1, wifi_link_bps = -1;
 static void refresh_link_speeds(double now); /* defined per platform below */
+static int network_failed(void) {
+    probe_net_invalidate();
+    return 0;
+}
+
 static double last_net_refresh = -1000.0, last_ip_refresh = -1000.0;
 static int64_t diag_net_ms = -1;
 static int64_t diag_classify_count = 0, diag_ip_count = 0;
@@ -398,7 +403,7 @@ static size_t net_buf_cap = 0;
 
 int64_t probe_network_refresh(void) {
     double now = now_seconds();
-    if (now < 0) return 0;
+    if (now < 0) return network_failed();
     if (now - last_net_refresh < 0.4) return net_available ? 1 : 0;
     last_net_refresh = now;
     int mib[6] = {CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0};
@@ -408,21 +413,21 @@ int64_t probe_network_refresh(void) {
     if (!net_buf || sysctl(mib, 6, net_buf, &len, NULL, 0) != 0) {
         len = 0;
         if (sysctl(mib, 6, NULL, &len, NULL, 0) != 0 || len == 0) {
-            net_available = 0; net_down = net_up = -1; return 0;
+            return network_failed();
         }
         if (len * 2 > net_buf_cap) {
             uint8_t *grown = (uint8_t *)realloc(net_buf, len * 2);
-            if (!grown) { net_available = 0; return 0; }
+            if (!grown) return network_failed();
             net_buf = grown;
             net_buf_cap = len * 2;
         }
         len = net_buf_cap;
         if (sysctl(mib, 6, net_buf, &len, NULL, 0) != 0) {
-            net_available = 0; net_down = net_up = -1; return 0;
+            return network_failed();
         }
     }
     if (len == 0) {
-        net_available = 0; net_down = net_up = -1; return 0;
+        return network_failed();
     }
     uint8_t *buf = net_buf;
     NetIface ifaces[PROBE_MAX_ENTS];
@@ -468,9 +473,7 @@ int64_t probe_network_refresh(void) {
         offset += msglen;
     }
     if (!parse_ok) {
-        net_available = 0; net_down = net_up = -1;
-        net_state.has_baseline = 0;
-        return 0;
+        return network_failed();
     }
     if (need_classify) {
         int batch_ran = classify_batch(now);
@@ -497,11 +500,11 @@ static void refresh_link_speeds(double now) {
 }
 int64_t probe_network_refresh(void) {
     double now = now_seconds();
-    if (now < 0) return 0;
+    if (now < 0) return network_failed();
     if (now - last_net_refresh < 0.4) return net_available ? 1 : 0;
     last_net_refresh = now;
     FILE *f = fopen("/proc/net/dev", "r");
-    if (!f) { net_available = 0; net_down = net_up = -1; return 0; }
+    if (!f) return network_failed();
     NetIface ifaces[PROBE_MAX_ENTS];
     int n = 0;
     char line[512];
@@ -520,12 +523,13 @@ int64_t probe_network_refresh(void) {
             "%llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu",
             &v[0],&v[1],&v[2],&v[3],&v[4],&v[5],&v[6],&v[7],
             &v[8],&v[9],&v[10],&v[11],&v[12],&v[13],&v[14],&v[15]);
-        if (got < 9) continue;
+        if (got != 16) {
+            fclose(f);
+            return network_failed();
+        }
         if (n >= PROBE_MAX_ENTS) { /* refuse partial total */
             fclose(f);
-            net_available = 0; net_down = net_up = -1;
-            net_state.has_baseline = 0;
-            return 0;
+            return network_failed();
         }
         NetIface *fc = &ifaces[n++];
         strncpy(fc->name, name, sizeof(fc->name) - 1);
@@ -538,7 +542,9 @@ int64_t probe_network_refresh(void) {
         fc->type = (access(path, F_OK) == 0 ||
                     strncmp(name, "wl", 2) == 0) ? 2 : 1;
     }
+    int failed = ferror(f);
     fclose(f);
+    if (failed) return network_failed();
     publish_network(ifaces, n, now);
     double done = now_seconds();
     if (done >= now) diag_net_ms = (int64_t)((done - now) * 1000.0);
@@ -574,8 +580,11 @@ const char *probe_net_text(int64_t kind) {
     }
 }
 
-void probe_net_on_wake(void) {
-    /* Break rate continuity without erasing session byte totals. */
+void probe_net_invalidate(void) {
+    net_available = 0;
+    eth_name[0] = wifi_name[0] = eth_ip[0] = wifi_ip[0] = 0;
+    eth_sess_down = eth_sess_up = wifi_sess_down = wifi_sess_up = -1;
+    /* Keep aggregate session totals across a sampling gap. */
     net_state.has_baseline = 0;
     net_state.rebase_next = 1;
     net_down = net_up = -1;
@@ -585,6 +594,8 @@ void probe_net_on_wake(void) {
     last_net_refresh = -1000.0;
     last_ip_refresh = -1000.0;
 #if defined(__APPLE__)
+    primary_iface_expiry = -1000.0;
+    primary_iface[0] = '\0';
     name_cache_count = 0;
     type_cache_count = 0;
     last_type_batch = -1000.0;

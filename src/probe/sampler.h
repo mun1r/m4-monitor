@@ -5,7 +5,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
-enum { THERMAL_MIN_SECONDS = 6, SMART_MIN_SECONDS = 60 };
+enum { POWER_SOURCE_MIN_SECONDS = 6, SMART_MIN_SECONDS = 60 };
+
+typedef struct { int64_t total, renderer, tiler; } GpuUsage; /* tenths of a percent */
+typedef struct { int64_t rpm, max; } FanReading;
+GpuUsage probe_gpu(void);
+FanReading probe_fan(void);
 
 typedef enum {
     PROBE_CORE_UNKNOWN = 0,
@@ -48,12 +53,9 @@ int64_t probe_cpu_p_count(void);
 int64_t probe_cpu_percent_x10(void);
 int64_t probe_diag_classify_count(void);
 int64_t probe_diag_disk_ms(void);
-int64_t probe_diag_gpu_ms(void);
 int64_t probe_diag_ip_count(void);
 int64_t probe_diag_net_ms(void);
 int64_t probe_diag_smart_ms(void);
-int64_t probe_diag_therm_ms(void);
-int64_t probe_diag_therm_seq(void);
 int64_t probe_diag_wake_count(void);
 int64_t probe_disk_read_bps(void);
 int64_t probe_disk_refresh(void);
@@ -65,13 +67,6 @@ int64_t probe_eth_link_speed_bps(void); /* IOKit IOLinkSpeed, -1 unavailable */
 int64_t probe_eth_session_down_bytes(void);
 int64_t probe_eth_session_up_bytes(void);
 int64_t probe_eth_up_bps(void);
-int64_t probe_fan_max_rpm(void);
-int64_t probe_fan_rpm(void);
-int64_t probe_gpu_mem_in_use_bytes(void);
-int64_t probe_gpu_percent_x10(void);
-int64_t probe_gpu_refresh(void);
-int64_t probe_gpu_renderer_x10(void);
-int64_t probe_gpu_tiler_x10(void);
 int64_t probe_load_15m_x100(void);
 int64_t probe_load_1m_x100(void);
 int64_t probe_load_5m_x100(void);
@@ -93,8 +88,6 @@ int64_t probe_net_up_bps(void);
 int64_t probe_network_refresh(void);
 int64_t probe_now_ms(void);
 int64_t probe_process_count(void); /* KERN_PROC_ALL entries, -1 unavailable */
-int64_t probe_power_adapter_mw(void);
-int64_t probe_power_system_mw(void);
 int64_t probe_root_available_bytes(void);
 int64_t probe_root_total_bytes(void);
 int64_t probe_root_used_bytes(void);
@@ -113,20 +106,6 @@ int64_t probe_smart_wear_remaining(void);
 int64_t probe_smart_written_tb_x100(void);
 int64_t probe_swap_total_bytes(void); /* vm.swapusage, -1 unavailable */
 int64_t probe_swap_used_bytes(void);
-int64_t probe_soc_ane_mw(void);
-int64_t probe_soc_cpu_mw(void);
-int64_t probe_soc_dcs_mw(void);
-int64_t probe_soc_dram_mw(void);
-int64_t probe_soc_gpu_mw(void);
-int64_t probe_soc_package_mw(void);
-int64_t probe_temp_e_x10(void);
-int64_t probe_temp_gpu_x10(void);
-int64_t probe_temp_p_x10(void);
-int64_t probe_temp_pmu2_x10(void);
-int64_t probe_temp_soc_x10(void);
-int64_t probe_temp_ssd_x10(void);
-int64_t probe_thermal_refresh(void);
-int64_t probe_thermal_refresh_force(void);
 int64_t probe_thermal_state(void); /* NSProcessInfoThermalState 0..3, -1 unavailable */
 int64_t probe_total_memory_bytes(void);
 int64_t probe_uptime_seconds(void);

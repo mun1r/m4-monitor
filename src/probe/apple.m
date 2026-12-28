@@ -73,8 +73,8 @@ void apple_system(Snapshot *s, SampleMask mask) {
     strlcpy(s->chip, chip, sizeof(s->chip));
     strlcpy(s->os, os, sizeof(s->os));
     if (!(mask & SAMPLE_THERMAL)) return;
-    double now = probe_now_seconds();
-    if (now - last >= THERMAL_MIN_SECONDS) {
+    double now = probe_continuous_seconds();
+    if (now - last >= POWER_SOURCE_MIN_SECONDS) {
         last = now;
         source[0] = 0;
         rating = -1;

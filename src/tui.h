@@ -20,7 +20,6 @@ typedef struct {
     History history;
     History gpu_history;
     History net_history;
-    History power_history;
     uint64_t ticks;
     SampleMask mode;
     int64_t interval_s;
@@ -29,15 +28,12 @@ typedef struct {
     bool force_full;
     int64_t view_w;
     int64_t view_h;
-    int64_t last_therm_seq;
     bool diag;
     bool ascii;
     bool color;
     bool light_theme;
     int64_t net_ms;
     int64_t disk_ms;
-    int64_t therm_ms;
-    int64_t gpu_ms;
     int64_t smart_ms;
     int64_t classify_count;
     int64_t ip_count;

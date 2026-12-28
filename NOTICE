@@ -5,11 +5,11 @@ Licensed under the MIT License; see LICENSE.
 The platform sampler modules in src/probe/sampler_*.c reuse metric
 definitions verified for MiniMonitor on a Mac mini M4 (same author).
 
-Third-party attributions:
-- AppleCLPC aggregate energy report IDs in src/probe/sampler_thermal.c are
-  protocol facts from macmon (Copyright (c) 2024 vladkens, MIT License,
-  https://github.com/vladkens/macmon).
+The monitor uses C11 and a small Objective-C bridge for macOS frameworks.
+No external third-party runtime dependencies are required.
 
-No external third-party runtime dependencies are required; the CLI,
-zero-allocation ANSI TUI, and system samplers are implemented directly in
-pure C11 using POSIX termios and native OS frameworks.
+Undocumented macOS interfaces used (read-only, may vary across OS/hardware):
+- src/probe/sampler_fan.c: AppleSMC user-client selector 2 and FNum/F<i>Ac/F<i>Mx keys.
+- src/probe/sampler_gpu.c: IOAccelerator PerformanceStatistics utilization keys.
+- src/probe/sampler_disk.c: IONVMeSMARTInterface COM UUIDs (512-byte NVMe SMART log).
+- src/probe/sampler_cpu_mem.c: IODeviceTree:/cpus logical-cpu-id/cluster-type (graceful fallback).

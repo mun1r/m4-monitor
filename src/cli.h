@@ -15,6 +15,7 @@ typedef enum {
     CLI_TUI_MIN,
     CLI_TUI_NO_THERMAL,
     CLI_TUI_NO_GPU,
+    CLI_TUI_NO_SMART,
     CLI_DIAG,
     CLI_SNAPSHOT,
     CLI_JSON,
