@@ -329,6 +329,16 @@ static bool line_append_kv(Line *l, const TuiState *s, const char *label,
     return true;
 }
 
+static const char *separator(const TuiState *s) {
+    return s->ascii ? " | " : " · ";
+}
+
+static void append_detail(Line *line, const TuiState *s, const char *label, const char *value) {
+    char prefix[32];
+    snprintf(prefix, sizeof(prefix), "%s%s", separator(s), label);
+    line_append_kv(line, s, prefix, value, false, 0, false);
+}
+
 static void line_bar(Line *l, const TuiState *s, int64_t permille, uint32_t hex, int64_t bar_w) {
     char buf[256];
     if (permille >= 0) line_acc(l, s, hex, false, bar_filled(permille, bar_w, s->ascii, buf, sizeof(buf)));
@@ -383,41 +393,6 @@ static void format_window_label(int64_t total_s, char *buf, size_t cap) {
     if (total_s < 60) snprintf(buf, cap, "%" PRId64 "s", total_s);
     else if (total_s % 60 == 0) snprintf(buf, cap, "%" PRId64 "m", total_s / 60);
     else snprintf(buf, cap, "%" PRId64 "m%" PRId64 "s", total_s / 60, total_s % 60);
-}
-
-static void panel_add_spark_line(Panel *p, const TuiState *s, const History *h,
-                                 uint32_t hex, int64_t inner_w, const char *tag) {
-    char win[24], label[48];
-    int64_t tag_w = utf8_cols(tag);
-    int64_t max_w = inner_w - tag_w - 2;
-    if (max_w > 60) max_w = 60;
-    if (max_w < 4) return;
-    /* Fit the label to the elapsed time of the visible samples. */
-    int64_t spark_w = 4;
-    for (int64_t cand = max_w; cand >= 4; cand--) {
-        size_t first = h->len > (size_t)cand ? h->len - (size_t)cand : 0;
-        int64_t span = h->len ? h->time_ms[h->len - 1] - h->time_ms[first] : 0;
-        format_window_label((span + 500) / 1000, win, sizeof(win));
-        snprintf(label, sizeof(label), "%s%s ", win, tag);
-        if (utf8_cols(label) + cand + 1 <= inner_w) {
-            spark_w = cand;
-            break;
-        }
-    }
-    char spark[256];
-    spark_block(h->buf, h->len, spark_w, s->ascii, spark, sizeof(spark));
-    int64_t have = (int64_t)h->len;
-    int64_t missing = have < spark_w ? spark_w - have : 0;
-    char base_buf[256];
-    StrBuf bsb;
-    sb_init(&bsb, base_buf, sizeof(base_buf));
-    sb_repeat_s(&bsb, s->ascii ? "." : "·", (size_t)missing);
-
-    Line *l = panel_add_line(p, inner_w);
-    if (!l) return;
-    line_dim(l, s, label);
-    if (missing > 0) line_trk(l, s, base_buf);
-    line_acc(l, s, hex, false, spark);
 }
 
 static const char *core_pct_short(int64_t x10, char *buf, size_t cap) {
@@ -490,21 +465,22 @@ static void panel_add_pair(Panel *p, const TuiState *s, int64_t width,
 
 static void panel_add_aligned_spark(Panel *p, const TuiState *s, const History *h,
                                     uint32_t hex, int64_t inner_w, const char *tag) {
-    char win[24], label[48], raw_lbl[32];
-    int64_t tag_w = utf8_cols(tag);
-    int64_t label_col = tag_w > 0 ? 8 : 8;
-    int64_t spark_w = inner_w - label_col;
-    if (spark_w > 60) spark_w = 60;
-    if (spark_w < 4) { panel_add_spark_line(p, s, h, hex, inner_w, tag); return; }
-    size_t first = h->len > (size_t)spark_w ? h->len - (size_t)spark_w : 0;
-    int64_t span = h->len ? h->time_ms[h->len - 1] - h->time_ms[first] : 0;
-    format_window_label((span + 500) / 1000, win, sizeof(win));
-    snprintf(raw_lbl, sizeof(raw_lbl), "%s%s", win, tag);
-    if (utf8_cols(raw_lbl) >= label_col) {
-        panel_add_spark_line(p, s, h, hex, inner_w, tag);
-        return;
+    /* Align ordinary labels to 8 columns. Reserve more for long spans. */
+    char win[24], label[48], raw[32];
+    int64_t label_col = 8, spark_w;
+    for (;;) {
+        spark_w = inner_w - label_col;
+        if (spark_w < 4) return;
+        if (spark_w > 60) spark_w = 60;
+        size_t first = h->len > (size_t)spark_w ? h->len - (size_t)spark_w : 0;
+        int64_t span = h->len ? h->time_ms[h->len - 1] - h->time_ms[first] : 0;
+        format_window_label((span + 500) / 1000, win, sizeof(win));
+        snprintf(raw, sizeof(raw), "%s%s", win, tag);
+        int64_t need = utf8_cols(raw) + 1;
+        if (need <= label_col) break;
+        label_col = need;
     }
-    pad_right(raw_lbl, label_col, label, sizeof(label));
+    pad_right(raw, label_col, label, sizeof(label));
     char spark[256], base_buf[256];
     spark_block(h->buf, h->len, spark_w, s->ascii, spark, sizeof(spark));
     int64_t missing = (int64_t)h->len < spark_w ? spark_w - (int64_t)h->len : 0;
@@ -739,8 +715,8 @@ static void build_network(Panel *p, const TuiState *s, bool detailed, int64_t in
     const char *up_s = s->ascii ? "^" : "↑";
     char b1[32], b2[32], k1[24], k2[24];
     if (s->snap.eth_link_bps > 0 || s->snap.wifi_link_bps > 0)
-        snprintf(p->note, sizeof(p->note), "Eth %.20s · Wi-Fi %.20s",
-                 format_link_speed(s->snap.eth_link_bps, b1, sizeof(b1)),
+        snprintf(p->note, sizeof(p->note), "Eth %.20s%sWi-Fi %.20s",
+                 format_link_speed(s->snap.eth_link_bps, b1, sizeof(b1)), separator(s),
                  format_link_speed(s->snap.wifi_link_bps, b2, sizeof(b2)));
 
     snprintf(k1, sizeof(k1), "Total %s ", dn);
@@ -810,10 +786,10 @@ static void build_disk(Panel *p, const TuiState *s, bool detailed, int64_t inner
         format_count(s->snap.smart_media_errors, b2, sizeof(b2));
         line_dim(l4, s, "SMART   ");
         append_smart_status(l4, s);
-        line_append_kv(l4, s, " · Life ", b1, false, 0, false);
-        line_append_kv(l4, s, " · Errors ", b2, false, 0, false);
+        append_detail(l4, s, "Life ", b1);
+        append_detail(l4, s, "Errors ", b2);
         if (s->snap.smart_model[0]) {
-            snprintf(tmp, sizeof(tmp), " · %s", s->snap.smart_model);
+            snprintf(tmp, sizeof(tmp), "%s%s", separator(s), s->snap.smart_model);
             if (line_can_fit(l4, utf8_cols(tmp))) line_dim(l4, s, tmp);
         }
     }
@@ -825,13 +801,13 @@ static void build_disk(Panel *p, const TuiState *s, bool detailed, int64_t inner
             format_whole_percent(s->snap.smart_spare, b1, sizeof(b1));
             format_whole_percent(s->snap.smart_spare_threshold, b2, sizeof(b2));
             snprintf(tmp, sizeof(tmp), "%s (thr %s)", b1, b2);
-            line_append_kv(l5, s, " · Spare ", tmp, false, 0, false);
+            append_detail(l5, s, "Spare ", tmp);
         }
         Line *l6 = panel_add_line(p, inner_w);
         if (l6) {
             line_append_kv(l6, s, "Total   W ", format_tb_x100(s->snap.smart_written_tb_x100, b1, sizeof(b1)), false, 0, false);
-            line_append_kv(l6, s, " · R ", format_tb_x100(s->snap.smart_read_tb_x100, b1, sizeof(b1)), false, 0, false);
-            line_append_kv(l6, s, " · Temp ", format_temp_x10(s->snap.smart_temp_c_x10, s->ascii, b1, sizeof(b1)), false, 0, false);
+            append_detail(l6, s, "R ", format_tb_x100(s->snap.smart_read_tb_x100, b1, sizeof(b1)));
+            append_detail(l6, s, "Temp ", format_temp_x10(s->snap.smart_temp_c_x10, s->ascii, b1, sizeof(b1)));
         }
     }
 }
@@ -846,8 +822,6 @@ static const char *format_fan_val(FanReading fan, char *buf, size_t cap) {
 static void build_system(Panel *p, const TuiState *s, int64_t width) {
     const Snapshot *v = &s->snap;
     panel_init(p, "SYSTEM", "", INK_TEXT);
-    if (v->thermal_state >= 0)
-        snprintf(p->note, sizeof(p->note), "%s", format_thermal_state(v->thermal_state));
     char rbuf[32], fbuf[48];
     panel_add_pair(p, s, width,
                    "Thermal ", format_thermal_state(v->thermal_state), thermal_ink(v->thermal_state),
@@ -929,8 +903,8 @@ static void add_details(Panel *memory, Panel *network,
         Line *line = panel_add_line(memory, width);
         if (line) {
             line_append_kv(line, s, "VM      Pageouts ", format_count(v->vm.pageouts, buf, sizeof(buf)), false, 0, false);
-            line_append_kv(line, s, " · Comp ", format_count(v->vm.compressions, buf, sizeof(buf)), false, 0, false);
-            line_append_kv(line, s, " · Decomp ", format_count(v->vm.decompressions, buf, sizeof(buf)), false, 0, false);
+            append_detail(line, s, "Comp ", format_count(v->vm.compressions, buf, sizeof(buf)));
+            append_detail(line, s, "Decomp ", format_count(v->vm.decompressions, buf, sizeof(buf)));
         }
     }
     const WifiRadio *wifi = &v->radio;
@@ -944,36 +918,44 @@ static void add_details(Panel *memory, Panel *network,
             }
             if (wifi->noise) {
                 snprintf(buf, sizeof(buf), "%d dBm", wifi->noise);
-                line_append_kv(line, s, wifi->rssi ? " · Noise " : "Noise ", buf, false, 0, false);
+                if (wifi->rssi) append_detail(line, s, "Noise ", buf);
+                else line_append_kv(line, s, "Noise ", buf, false, 0, false);
             }
             if (wifi->channel)
-                line_append_kv(line, s, " · ch ", format_count(wifi->channel, buf, sizeof(buf)), false, 0, false);
-            if (wifi->phy[0]) line_append_kv(line, s, " · ", wifi->phy, false, 0, false);
+                append_detail(line, s, "ch ", format_count(wifi->channel, buf, sizeof(buf)));
+            if (wifi->phy[0]) append_detail(line, s, "", wifi->phy);
         }
     }
 }
 
 /* Status-first exception badges: silent when healthy, explicit text when abnormal. */
 static void append_header_alerts(Line *hdr, const TuiState *s) {
-    if (s->snap.smart_status_ok == 0)
-        line_acc(hdr, s, INK_CRIT, true, " [SMART WARNING]");
-    if (s->snap.memory_pressure == 4)
-        line_acc(hdr, s, INK_CRIT, true, " [MEM CRITICAL]");
-    else if (s->snap.memory_pressure == 2)
-        line_acc(hdr, s, INK_WARN, true, " [MEM WARNING]");
-    if (s->snap.thermal_state >= 2) {
-        char badge[32];
-        snprintf(badge, sizeof(badge), " [THERMAL %s]",
-                 s->snap.thermal_state == 3 ? "CRITICAL" : "SERIOUS");
-        line_acc(hdr, s, INK_CRIT, true, badge);
-    } else if (s->snap.thermal_state == 1) {
-        line_acc(hdr, s, INK_WARN, true, " [THERMAL FAIR]");
+    const Snapshot *v = &s->snap;
+    struct Alert { const char *full, *brief; uint32_t ink; };
+    const struct Alert alerts[] = {
+        {v->smart_status_ok == 0 ? " [SMART WARNING]" : NULL, " [SMART!]", INK_CRIT},
+        {v->memory_pressure == 4 ? " [MEM CRITICAL]" : NULL, " [MEM!]", INK_CRIT},
+        {v->thermal_state == 3 ? " [THERMAL CRITICAL]" : NULL, " [TH:CRIT]", INK_CRIT},
+        {v->thermal_state == 2 ? " [THERMAL SERIOUS]" : NULL, " [TH:SER]", INK_CRIT},
+        {s->paused ? " [PAUSED]" : NULL, " [PAUSED]", INK_WARN},
+        {v->memory_pressure == 2 ? " [MEM WARNING]" : NULL, " [MEM:W]", INK_WARN},
+        {v->thermal_state == 1 ? " [THERMAL FAIR]" : NULL, " [TH:FAIR]", INK_WARN},
+    };
+    size_t count = sizeof(alerts) / sizeof(alerts[0]);
+    int64_t total = 0;
+    for (size_t i = 0; i < count; i++)
+        if (alerts[i].full) total += utf8_cols(alerts[i].full);
+    bool brief = !line_can_fit(hdr, total);
+    for (size_t i = 0; i < count; i++) {
+        if (!alerts[i].full) continue;
+        const char *text = brief ? alerts[i].brief : alerts[i].full;
+        if (line_can_fit(hdr, utf8_cols(text)))
+            line_acc(hdr, s, alerts[i].ink, true, text);
     }
-    if (s->paused) line_acc(hdr, s, INK_WARN, true, " [PAUSED]");
 }
 
 static void build_header_line(Line *hdr, const TuiState *s, int64_t content_w, const char *meta) {
-    const char *sep = s->ascii ? " | " : " · ";
+    const char *sep = separator(s);
     const char *dot = s->ascii ? "*" : "●";
     uint32_t dot_hex = s->paused ? INK_WARN : INK_OK;
     char dstr[16];
@@ -982,10 +964,11 @@ static void build_header_line(Line *hdr, const TuiState *s, int64_t content_w, c
     line_acc(hdr, s, dot_hex, true, dstr);
     line_acc(hdr, s, INK_TEXT, true, "M4 Monitor");
     append_header_alerts(hdr, s);
+    const char *prefixes[] = {"   ", sep, s->ascii ? " | macOS " : " · macOS "};
     const char *identity[] = {s->snap.chip, s->snap.model, s->snap.os};
     for (size_t i = 0; i < 3; i++) {
         if (!identity[i][0]) continue;
-        const char *prefix = i == 2 ? " · macOS " : (i == 0 ? "   " : " · ");
+        const char *prefix = prefixes[i];
         int64_t need = utf8_cols(prefix) + utf8_cols(identity[i]) + utf8_cols(meta) + 2;
         if (line_can_fit(hdr, need)) line_append_kv(hdr, s, prefix, identity[i], false, 0, false);
     }
@@ -1001,7 +984,7 @@ static void build_header_line(Line *hdr, const TuiState *s, int64_t content_w, c
 }
 
 static void build_footer_line(Line *ftr, const TuiState *s, int64_t content_w, const char *mode_hint) {
-    const char *sep = s->ascii ? " | " : " · ";
+    const char *sep = separator(s);
     const char *phint = s->paused ? "resume" : "pause";
     char fright[64], cdesc[32], pdesc[32];
     if (s->paused) {
@@ -1063,7 +1046,7 @@ static void render_compact_frame(const TuiState *s, int64_t width, int64_t heigh
     else if (inner_w >= 68) bar_w = 10;
     else if (inner_w >= 54) bar_w = 8;
 
-    const char *sep = s->ascii ? " | " : " · ";
+    const char *sep = separator(s);
     const char *dn = s->ascii ? "v" : "↓";
     const char *up_s = s->ascii ? "^" : "↑";
     char load[48], up[32], meta[128], b1[32], b2[32], b3[32], b4[32], tmp[128], lbl[48];
@@ -1224,11 +1207,10 @@ static void render_compact_frame(const TuiState *s, int64_t width, int64_t heigh
         line_acc(sys_l, s, tink, tink != INK_TEXT, format_thermal_state(s->snap.thermal_state));
         snprintf(lbl, sizeof(lbl), "%slow power ", sep);
         line_append_kv(sys_l, s, lbl, format_low_power_mode(s->snap.low_power_mode), false, 0, false);
-        if (s->snap.power_source[0]) {
-            if (s->snap.adapter_rating > 0)
-                snprintf(tmp, sizeof(tmp), "%s (%" PRId64 " W)", s->snap.power_source, s->snap.adapter_rating);
-            else
-                snprintf(tmp, sizeof(tmp), "%s", s->snap.power_source);
+        if (s->snap.power_source[0])
+            line_append_kv(sys_l, s, sep, s->snap.power_source, false, 0, false);
+        if (s->snap.adapter_rating > 0) {
+            snprintf(tmp, sizeof(tmp), "Rated %" PRId64 " W", s->snap.adapter_rating);
             line_append_kv(sys_l, s, sep, tmp, false, 0, false);
         }
     }
@@ -1317,7 +1299,7 @@ void render_frame(TuiState *s, int64_t width, int64_t height, StrBuf *frame) {
     const int64_t gutter = 4;
     int64_t inner_w = wide ? (content_w - gutter) / 2 : content_w;
 
-    const char *sep = s->ascii ? " | " : " · ";
+    const char *sep = separator(s);
     char load[48], up[32], meta[160];
     format_loadavg(s->snap.load_1m_x100, s->snap.load_5m_x100, s->snap.load_15m_x100, load, sizeof(load));
     uptime_str(s->snap.uptime, up, sizeof(up));
@@ -1346,17 +1328,12 @@ void render_frame(TuiState *s, int64_t width, int64_t height, StrBuf *frame) {
         for (int i = 3; i < 6; i++) right_room -= (int64_t)g_panels[i].count;
         add_details(&g_panels[2], &g_panels[5], s, inner_w, left_room, right_room);
     }
-    uint32_t note_inks[6] = {
-        INK_MUTED,
-        INK_MUTED,
-        s->snap.memory_pressure == 4 ? INK_CRIT : s->snap.memory_pressure == 2 ? INK_WARN : INK_MUTED,
-        s->snap.thermal_state >= 2 ? INK_CRIT : s->snap.thermal_state == 1 ? INK_WARN : INK_MUTED,
-        INK_MUTED,
-        INK_MUTED,
-    };
+    uint32_t pressure_ink = s->snap.memory_pressure > 1
+                          ? memory_ink(s->snap.memory_pressure) : INK_MUTED;
     Column left = {0}, right = {0};
     for (int i = 0; i < 6; i++)
-        add_panel(wide && i >= 3 ? &right : &left, &g_panels[i], s, inner_w, wide || detailed, note_inks[i]);
+        add_panel(wide && i >= 3 ? &right : &left, &g_panels[i], s, inner_w, wide || detailed,
+                  i == 2 ? pressure_ink : INK_MUTED);
 
     size_t rows = left.count > right.count ? left.count : right.count;
     int64_t spare = body_budget - (int64_t)rows;

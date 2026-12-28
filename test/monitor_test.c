@@ -589,6 +589,46 @@ static void test_system_metrics(void) {
     }
 }
 
+static void test_alerts_and_ascii(void) {
+    TuiState s = {.ascii = true, .paused = true, .interval_s = 2};
+    s.snap = snapshot_empty();
+    s.snap.memory_pressure = 4;
+    s.snap.smart_status_ok = 0;
+    s.snap.thermal_state = 3;
+    s.snap.adapter_rating = 67;
+    s.snap.eth_link_bps = 1000000000;
+    s.snap.vm = (VmCounters){0, 1200, 813};
+    s.snap.radio = (WifiRadio){-52, -93, 44, "802.11ax"};
+    strcpy(s.snap.model, "Mac16,10");
+    strcpy(s.snap.os, "15.4");
+    strcpy(s.snap.power_source, "AC Power");
+    strcpy(s.snap.smart_model, "APPLE SSD");
+    static char buf[32768], plain[32768];
+    StrBuf out;
+    for (int w = 30; w <= 120; w++) {
+        sb_init(&out, buf, sizeof(buf));
+        render_frame(&s, w, w < 100 ? 14 : 30, &out);
+        for (size_t i = 0; i < out.len; i++) assert((unsigned char)buf[i] < 128);
+        strip_ansi(buf, plain, sizeof(plain));
+        const char *end = strchr(plain, '\n');
+        assert(end);
+        for (const char *c = plain; c < end; c++) {
+            if (*c == '[') assert(memchr(c, ']', (size_t)(end - c)));
+        }
+        if (w == 56) assert(contains(plain, "[SMART!] [MEM!] [TH:CRIT] [PAUSED]"));
+        if (w == 80 || w == 120) {
+            assert(contains(plain, "[THERMAL CRITICAL]"));
+            assert(contains(plain, "Rated 67 W"));
+        }
+    }
+    s.snap.thermal_state = 0;
+    sb_init(&out, buf, sizeof(buf));
+    render_frame(&s, 120, 30, &out);
+    strip_ansi(buf, plain, sizeof(plain));
+    const char *state = strstr(plain, "Nominal");
+    assert(state && !strstr(state + 1, "Nominal"));
+}
+
 static void test_frame_diff_and_height_fit(void) {
     TuiState s;
     memset(&s, 0, sizeof(s));
@@ -687,7 +727,8 @@ int main(void) {
     test_high_load_no_dangling_and_fit();
     test_json_nulls_and_version();
     test_system_metrics();
+    test_alerts_and_ascii();
     test_frame_diff_and_height_fit();
-    printf("monitor_test: 12 passed, 0 failed\n");
+    printf("monitor_test: 13 passed, 0 failed\n");
     return 0;
 }
