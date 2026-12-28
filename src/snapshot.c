@@ -196,26 +196,28 @@ static const char *format_one_dec(double v, const char *unit, char *buf, size_t 
     return format_scaled10((uint64_t)(v * 10.0 + 0.5), unit, buf, cap);
 }
 
+/* Decimal SI units, Apple standard (Finder/ByteCountFormatter file style):
+ * 1 KB = 1000 B. Matches MiniMonitor so both apps agree on the same value. */
 const char *format_bytes(int64_t n, char *buf, size_t cap) {
     if (n < 0) return fmt_dash(buf, cap);
-    if (n < 1024) {
+    if (n < 1000) {
         StrBuf sb = fmt_sb(buf, cap);
         sb_put_u64(&sb, (uint64_t)n);
         sb_puts(&sb, " B");
         return buf;
     }
-    double kib = (double)n / 1024.0;
-    if (kib < 1024.0) return format_one_dec(kib, "KiB", buf, cap);
-    double mib = kib / 1024.0;
-    if (mib < 1024.0) return format_one_dec(mib, "MiB", buf, cap);
-    double gib = mib / 1024.0;
-    if (gib < 1024.0) return format_one_dec(gib, "GiB", buf, cap);
-    return format_one_dec(gib / 1024.0, "TiB", buf, cap);
+    double kb = (double)n / 1000.0;
+    if (kb < 999.95) return format_one_dec(kb, "KB", buf, cap);
+    double mb = kb / 1000.0;
+    if (mb < 999.95) return format_one_dec(mb, "MB", buf, cap);
+    double gb = mb / 1000.0;
+    if (gb < 999.95) return format_one_dec(gb, "GB", buf, cap);
+    return format_one_dec(gb / 1000.0, "TB", buf, cap);
 }
 
 const char *format_rate(int64_t bps, char *buf, size_t cap) {
     if (bps < 0) return fmt_dash(buf, cap);
-    if (bps < 1024) {
+    if (bps < 1000) {
         StrBuf sb = fmt_sb(buf, cap);
         sb_put_u64(&sb, (uint64_t)bps);
         sb_puts(&sb, " B/s");

@@ -15,11 +15,11 @@ static void test_formatters(void) {
     char b[64];
     assert(strcmp(format_bytes(-1, b, sizeof(b)), "--") == 0);
     assert(strcmp(format_bytes(542, b, sizeof(b)), "542 B") == 0);
-    assert(strcmp(format_bytes(1536, b, sizeof(b)), "1.5 KiB") == 0);
+    assert(strcmp(format_bytes(1500, b, sizeof(b)), "1.5 KB") == 0);
     assert(strcmp(format_bytes(1099511627776LL, b, sizeof(b)), "1.0 TiB") == 0);
     assert(strcmp(format_rate(542, b, sizeof(b)), "542 B/s") == 0);
-    assert(strcmp(format_rate(1536, b, sizeof(b)), "1.5 KiB/s") == 0);
-    assert(strcmp(format_rate(10240, b, sizeof(b)), "10.0 KiB/s") == 0);
+    assert(strcmp(format_rate(1500, b, sizeof(b)), "1.5 KB/s") == 0);
+    assert(strcmp(format_rate(10000, b, sizeof(b)), "10.0 KB/s") == 0);
     assert(strcmp(format_percent_x10(-1, b, sizeof(b)), "--") == 0);
     assert(strcmp(format_percent_x10(123, b, sizeof(b)), "12.3%") == 0);
     assert(strcmp(format_temp_x10(487, false, b, sizeof(b)), "48.7 °C") == 0);
@@ -388,7 +388,7 @@ static void test_high_load_no_dangling_and_fit(void) {
     strip_ansi(sb.data, plain, sizeof(plain));
     assert(contains(plain, "98.5°!"));
     assert(contains(plain, "75.0°*"));
-    assert(contains(plain, "comp 2.6 GiB"));
+    assert(contains(plain, "comp 2.8 GB"));
 
     /* Full: DCS hidden when < 0, shown when >= 0, SMART wear 0% instead of used 0% */
     s.compact = false;
