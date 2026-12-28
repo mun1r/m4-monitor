@@ -59,7 +59,7 @@ Snapshot snapshot_empty(void) {
     return s;
 }
 
-Snapshot sample_live(SampleMode mode, bool force_thermal) {
+Snapshot sample_live(SampleMask mask, bool force_thermal) {
     probe_check_wake();
     probe_loadavg_refresh();
     int64_t cpu_x10 = probe_cpu_percent_x10();
@@ -72,15 +72,14 @@ Snapshot sample_live(SampleMode mode, bool force_thermal) {
     }
 
     probe_memory_refresh();
-    if (mode != SAMPLE_NO_NET && mode != SAMPLE_MINIMAL) probe_network_refresh();
-    if (mode != SAMPLE_NO_DISK && mode != SAMPLE_MINIMAL) probe_disk_refresh();
-    if (mode != SAMPLE_MINIMAL && mode != SAMPLE_NO_THERMAL) {
+    if (mask & SAMPLE_NET) probe_network_refresh();
+    if (mask & SAMPLE_DISK) probe_disk_refresh();
+    if (mask & SAMPLE_THERMAL) {
         if (force_thermal) probe_thermal_refresh_force();
         else probe_thermal_refresh();
     }
-    if (mode != SAMPLE_MINIMAL && mode != SAMPLE_NO_GPU) probe_gpu_refresh();
-    if (mode != SAMPLE_NO_DISK && mode != SAMPLE_MINIMAL && mode != SAMPLE_NO_GPU)
-        probe_smart_refresh();
+    if (mask & SAMPLE_GPU) probe_gpu_refresh();
+    if (mask & SAMPLE_SMART) probe_smart_refresh();
 
     s.cpus = probe_logical_cpus();
     s.uptime = probe_uptime_seconds();

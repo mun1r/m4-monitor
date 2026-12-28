@@ -5,6 +5,20 @@
 #include <stddef.h>
 #include <stdint.h>
 
+typedef enum {
+    PROBE_CORE_UNKNOWN = 0,
+    PROBE_CORE_E = 1,
+    PROBE_CORE_P = 2
+} ProbeCoreKind;
+
+typedef enum {
+    PROBE_TEXT_ETH_NAME = 0,
+    PROBE_TEXT_ETH_IP = 1,
+    PROBE_TEXT_WIFI_NAME = 2,
+    PROBE_TEXT_WIFI_IP = 3,
+    PROBE_TEXT_SMART_MODEL = 4
+} ProbeTextKind;
+
 int64_t probe_check_wake(void);
 int64_t probe_copy_cpu_cores(int64_t *out_x10, size_t x10_len,
                              uint8_t *out_kind, size_t kind_len,

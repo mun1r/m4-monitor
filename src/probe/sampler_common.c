@@ -101,12 +101,18 @@ int64_t probe_check_wake(void) {
 
 int64_t probe_diag_wake_count(void) { return diag_wake_count; }
 
-/* Text via byte copy: kind 0 eth name, 1 eth ip, 2 wifi name,
- * 3 wifi ip, 4 SMART model. */
 static const char *text_for_kind(int64_t kind) {
-    if (kind >= 0 && kind <= 3) return probe_net_text(kind);
-    if (kind == 4) return probe_smart_model_text();
-    return "";
+    switch (kind) {
+        case PROBE_TEXT_ETH_NAME:
+        case PROBE_TEXT_ETH_IP:
+        case PROBE_TEXT_WIFI_NAME:
+        case PROBE_TEXT_WIFI_IP:
+            return probe_net_text(kind);
+        case PROBE_TEXT_SMART_MODEL:
+            return probe_smart_model_text();
+        default:
+            return "";
+    }
 }
 
 /* Copy sanitized printable ASCII text into a caller-supplied slice in one FFI call. */

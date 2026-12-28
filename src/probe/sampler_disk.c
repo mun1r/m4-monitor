@@ -162,7 +162,11 @@ int64_t probe_disk_refresh(void) {
             CFTypeRef stats = IORegistryEntryCreateCFProperty(
                 entry, CFSTR(kIOBlockStorageDriverStatisticsKey),
                 kCFAllocatorDefault, 0);
-            if (stats && CFGetTypeID(stats) == CFDictionaryGetTypeID()) {
+            if (!stats) {
+                IOObjectRelease(entry);
+                continue; /* unready/unmounted driver without stats dict */
+            }
+            if (CFGetTypeID(stats) == CFDictionaryGetTypeID()) {
                 CFDictionaryRef dict = (CFDictionaryRef)stats;
                 readable =
                     cfnumber_i64(CFDictionaryGetValue(dict,
@@ -174,7 +178,7 @@ int64_t probe_disk_refresh(void) {
             } else {
                 readable = 0;
             }
-            if (stats) CFRelease(stats);
+            CFRelease(stats);
             if (!readable || n >= PROBE_MAX_ENTS) {
                 ok = 0; /* partial sum would be a fabrication */
             } else {
@@ -410,9 +414,11 @@ static int collect_smart_candidates(CFMutableDictionaryRef matching,
         if (existing) {
             existing->is_apple_fabric =
                 existing->is_apple_fabric || is_apple_fabric;
-            if (existing->model[0] == '\0' && model[0] != '\0')
+            if (existing->model[0] == '\0' && model[0] != '\0') {
                 strncpy(existing->model, model,
                         sizeof(existing->model) - 1);
+                existing->model[sizeof(existing->model) - 1] = '\0';
+            }
             IOObjectRelease(svc);
             continue;
         }

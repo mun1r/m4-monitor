@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "cli.h"
 #include "snapshot.h"
 #include "strbuf.h"
 
@@ -21,7 +22,7 @@ typedef struct {
     History net_history;
     History power_history;
     uint64_t ticks;
-    SampleMode mode;
+    SampleMask mode;
     int64_t interval_s;
     bool paused;
     bool compact;
@@ -32,6 +33,7 @@ typedef struct {
     bool diag;
     bool ascii;
     bool color;
+    bool light_theme;
     int64_t net_ms;
     int64_t disk_ms;
     int64_t therm_ms;
@@ -40,7 +42,6 @@ typedef struct {
     int64_t classify_count;
     int64_t ip_count;
     int64_t wake_count;
-    uint64_t skipped;
     int64_t last_refresh_ms;
 } TuiState;
 
@@ -58,6 +59,7 @@ void render_frame(TuiState *s, int64_t width, int64_t height, StrBuf *out);
  * diff would not be smaller). Visual result is identical to full redraw. */
 size_t frame_diff(const char *prev, size_t prev_len,
                   const char *cur, size_t cur_len, char *out, size_t cap);
-int run_tui(SampleMode mode, bool diag, int64_t interval_s, bool compact);
+int run_tui(SampleMask mode, bool diag, int64_t interval_s, bool compact,
+            GlyphMode glyph_mode, ThemeMode theme_mode);
 
 #endif /* M4_MONITOR_TUI_H */

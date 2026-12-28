@@ -8,10 +8,13 @@
 #include <string.h>
 
 int main(int argc, char **argv) {
-    SampleMode mode = SAMPLE_FULL;
+    SampleMask mode = SAMPLE_ALL;
+    GlyphMode glyph_mode = GLYPH_AUTO;
+    ThemeMode theme_mode = THEME_AUTO;
     bool diag = false;
     bool compact = false;
     bool interval_set = false;
+    bool tui_only_set = false;
     bool snapshot = false;
     bool json = false;
     int64_t interval_s = 2;
@@ -22,36 +25,61 @@ int main(int argc, char **argv) {
             const char *raw = arg + 11;
             int64_t parsed = parse_interval_s(raw);
             if (parsed < 0) {
-                fprintf(stderr, "m4-monitor: --interval harus integer 1..10 detik (got: %s)\n", raw);
+                fprintf(stderr, "m4-monitor: --interval must be an integer 1..10 seconds (got: %s)\n", raw);
                 return 2;
             }
             interval_s = parsed;
             interval_set = true;
             continue;
         }
+        if (strncmp(arg, "--theme=", 8) == 0) {
+            const char *raw = arg + 8;
+            if (!parse_theme_mode(raw, &theme_mode)) {
+                fprintf(stderr, "m4-monitor: --theme must be 'dark' or 'light' (got: %s)\n", raw);
+                return 2;
+            }
+            tui_only_set = true;
+            continue;
+        }
         switch (arg_action(arg)) {
-            case CLI_TUI_FULL:       mode = SAMPLE_FULL; break;
-            case CLI_TUI_NO_NET:     mode = SAMPLE_NO_NET; break;
-            case CLI_TUI_NO_DISK:    mode = SAMPLE_NO_DISK; break;
+            case CLI_TUI_FULL:       mode = SAMPLE_ALL; break;
+            case CLI_TUI_NO_NET:     mode &= ~SAMPLE_NET; break;
+            case CLI_TUI_NO_DISK:    mode &= ~(SAMPLE_DISK | SAMPLE_SMART); break;
             case CLI_TUI_MIN:        mode = SAMPLE_MINIMAL; break;
-            case CLI_TUI_NO_THERMAL: mode = SAMPLE_NO_THERMAL; break;
-            case CLI_TUI_NO_GPU:     mode = SAMPLE_NO_GPU; break;
+            case CLI_TUI_NO_THERMAL: mode &= ~SAMPLE_THERMAL; break;
+            case CLI_TUI_NO_GPU:     mode &= ~(SAMPLE_GPU | SAMPLE_SMART); break;
             case CLI_DIAG:           diag = true; break;
             case CLI_SNAPSHOT:       snapshot = true; break;
             case CLI_JSON:           json = true; break;
             case CLI_HELP:           fputs(help_text(), stdout); return 0;
             case CLI_VERSION:        fputs(version_text(), stdout); return 0;
             case CLI_COMPACT:        compact = true; break;
+            case CLI_UNICODE:        glyph_mode = GLYPH_UNICODE; tui_only_set = true; break;
+            case CLI_ASCII:          glyph_mode = GLYPH_ASCII; tui_only_set = true; break;
+            case CLI_THEME:
+                if (i + 1 >= argc) {
+                    fprintf(stderr, "m4-monitor: --theme requires 'dark' or 'light'\n");
+                    return 2;
+                }
+                {
+                    const char *raw = argv[++i];
+                    if (!parse_theme_mode(raw, &theme_mode)) {
+                        fprintf(stderr, "m4-monitor: --theme must be 'dark' or 'light' (got: %s)\n", raw);
+                        return 2;
+                    }
+                    tui_only_set = true;
+                }
+                break;
             case CLI_INTERVAL:
                 if (i + 1 >= argc) {
-                    fprintf(stderr, "m4-monitor: --interval memerlukan angka 1..10\n");
+                    fprintf(stderr, "m4-monitor: --interval requires an integer 1..10\n");
                     return 2;
                 }
                 {
                     const char *raw = argv[++i];
                     int64_t parsed = parse_interval_s(raw);
                     if (parsed < 0) {
-                        fprintf(stderr, "m4-monitor: --interval harus integer 1..10 detik (got: %s)\n", raw);
+                        fprintf(stderr, "m4-monitor: --interval must be an integer 1..10 seconds (got: %s)\n", raw);
                         return 2;
                     }
                     interval_s = parsed;
@@ -59,21 +87,21 @@ int main(int argc, char **argv) {
                 }
                 break;
             case CLI_UNKNOWN:
-                fprintf(stderr, "m4-monitor: opsi tidak dikenal: %s\n", arg);
+                fprintf(stderr, "m4-monitor: unknown option: %s\n", arg);
                 fputs(help_text(), stderr);
                 return 2;
         }
     }
 
     if (snapshot && json) {
-        fprintf(stderr, "m4-monitor: --snapshot dan --json tidak bisa digabung\n");
+        fprintf(stderr, "m4-monitor: --snapshot and --json cannot be combined\n");
         return 2;
     }
 
-    if (!snapshot && !json) return run_tui(mode, diag, interval_s, compact);
+    if (!snapshot && !json) return run_tui(mode, diag, interval_s, compact, glyph_mode, theme_mode);
 
-    if (compact || diag || interval_set) {
-        fprintf(stderr, "m4-monitor: --compact, --diag, dan --interval hanya berlaku untuk mode TUI\n");
+    if (compact || diag || interval_set || tui_only_set) {
+        fprintf(stderr, "m4-monitor: --compact, --diag, --interval, --unicode, --ascii, and --theme apply only in TUI mode\n");
         return 2;
     }
 

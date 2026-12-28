@@ -5,29 +5,32 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "sampler.h"
 #include "strbuf.h"
 
 #define MAX_CORES 64
-#define CORE_UNKNOWN 0
-#define CORE_P 1
-#define CORE_E 2
+#define CORE_UNKNOWN PROBE_CORE_UNKNOWN
+#define CORE_E PROBE_CORE_E
+#define CORE_P PROBE_CORE_P
+_Static_assert(CORE_E == PROBE_CORE_E && CORE_P == PROBE_CORE_P, "core kind mismatch");
 
-typedef enum {
-    SAMPLE_FULL = 0,
-    SAMPLE_NO_NET = 1,
-    SAMPLE_NO_DISK = 2,
-    SAMPLE_MINIMAL = 3,
-    SAMPLE_NO_THERMAL = 4,
-    SAMPLE_NO_GPU = 5
-} SampleMode;
+typedef uint32_t SampleMask;
+enum {
+    SAMPLE_MINIMAL = 0u,
+    SAMPLE_NET     = 1u << 0,
+    SAMPLE_DISK    = 1u << 1,
+    SAMPLE_THERMAL = 1u << 2,
+    SAMPLE_GPU     = 1u << 3,
+    SAMPLE_SMART   = 1u << 4,
+    SAMPLE_ALL     = SAMPLE_NET | SAMPLE_DISK | SAMPLE_THERMAL | SAMPLE_GPU | SAMPLE_SMART
+};
 
-typedef enum {
-    TEXT_ETH_NAME = 0,
-    TEXT_ETH_IP = 1,
-    TEXT_WIFI_NAME = 2,
-    TEXT_WIFI_IP = 3,
-    TEXT_SMART_MODEL = 4
-} TextKind;
+typedef ProbeTextKind TextKind;
+#define TEXT_ETH_NAME    PROBE_TEXT_ETH_NAME
+#define TEXT_ETH_IP      PROBE_TEXT_ETH_IP
+#define TEXT_WIFI_NAME   PROBE_TEXT_WIFI_NAME
+#define TEXT_WIFI_IP     PROBE_TEXT_WIFI_IP
+#define TEXT_SMART_MODEL PROBE_TEXT_SMART_MODEL
 
 typedef struct {
     int64_t cpus;
@@ -117,7 +120,7 @@ typedef struct {
 void history_push(History *h, char c);
 
 Snapshot snapshot_empty(void);
-Snapshot sample_live(SampleMode mode, bool force_thermal);
+Snapshot sample_live(SampleMask mask, bool force_thermal);
 
 const char *core_kind_tag(uint8_t k);
 

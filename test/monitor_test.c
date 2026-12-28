@@ -63,7 +63,14 @@ static void test_cli_and_keys(void) {
     assert(arg_action("--compact") == CLI_COMPACT);
     assert(arg_action("-c") == CLI_COMPACT);
     assert(arg_action("--tui-no-net") == CLI_TUI_NO_NET);
+    assert(arg_action("--unicode") == CLI_UNICODE);
+    assert(arg_action("--ascii") == CLI_ASCII);
+    assert(arg_action("--theme") == CLI_THEME);
     assert(arg_action("--unknown-flag") == CLI_UNKNOWN);
+    ThemeMode tm = THEME_AUTO;
+    assert(parse_theme_mode("dark", &tm) && tm == THEME_DARK);
+    assert(parse_theme_mode("light", &tm) && tm == THEME_LIGHT);
+    assert(!parse_theme_mode("solarized", &tm));
     assert(handle_key_byte(&s, 'c') == KEY_REDRAW);
     assert(s.compact == true);
     assert(handle_key_byte(&s, 'C') == KEY_REDRAW);
@@ -95,6 +102,27 @@ static void test_snapshot_json_escapes_and_nulls(void) {
     assert(contains(sb.data, "\"model\":\"APPLE \\\"SSD\\\"\\\\M4\""));
 }
 
+static void test_core_kind_contract(void) {
+    assert(CORE_UNKNOWN == PROBE_CORE_UNKNOWN);
+    assert(CORE_E == PROBE_CORE_E);
+    assert(CORE_P == PROBE_CORE_P);
+    assert(CORE_E != CORE_P);
+    assert(strcmp(core_kind_tag(PROBE_CORE_E), "E") == 0);
+    assert(strcmp(core_kind_tag(PROBE_CORE_P), "P") == 0);
+    assert(strcmp(core_kind_tag(PROBE_CORE_UNKNOWN), "C") == 0);
+
+    Snapshot s = snapshot_empty();
+    s.core_count = 2;
+    s.core_slots[0] = 0; s.core_kinds[0] = PROBE_CORE_E; s.core_pcts[0] = 123;
+    s.core_slots[1] = 6; s.core_kinds[1] = PROBE_CORE_P; s.core_pcts[1] = 456;
+    char buf[8192];
+    StrBuf sb;
+    sb_init(&sb, buf, sizeof(buf));
+    snapshot_json(&s, &sb);
+    assert(contains(sb.data, "{\"id\":0,\"kind\":\"E\",\"percent\":12.3}"));
+    assert(contains(sb.data, "{\"id\":6,\"kind\":\"P\",\"percent\":45.6}"));
+}
+
 static int64_t max_line_cols(const char *frame) {
     int64_t best = 0, cols = 0;
     bool esc = false;
@@ -117,6 +145,22 @@ static int64_t count_lines(const char *frame) {
     int64_t nl = 0;
     for (const char *p = frame; *p; p++) if (*p == '\n') nl++;
     return nl + 1;
+}
+
+static void strip_ansi(const char *in, char *out, size_t cap) {
+    size_t j = 0;
+    bool esc = false;
+    for (size_t i = 0; in[i] && j + 1 < cap; i++) {
+        unsigned char c = (unsigned char)in[i];
+        if (esc) {
+            if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) esc = false;
+            continue;
+        }
+        if (c == '\x1b') { esc = true; continue; }
+        if (c == '\r') continue;
+        out[j++] = (char)c;
+    }
+    out[j] = '\0';
 }
 
 static void test_render_frame_smoke(void) {
@@ -151,12 +195,13 @@ static void test_render_frame_smoke(void) {
     assert(contains(sb.data, "I/O  read "));
     assert(contains(sb.data, "Storage "));
     assert(contains(sb.data, "Life "));
-    assert(!contains(sb.data, "wear "));
+    assert(contains(sb.data, "wear "));
+    assert(!contains(sb.data, "used --"));
     assert(contains(sb.data, "P-Core  "));
     assert(contains(sb.data, "SoC Die "));
     assert(contains(sb.data, "scale 0–100 °C"));
     assert(contains(sb.data, "bars: share of SoC"));
-    assert(contains(sb.data, "6m "));
+    assert(contains(sb.data, "4m42s "));
     assert(contains(sb.data, "compact"));
     assert(contains(sb.data, "refresh 2s · therm/power 6s"));
     assert(count_lines(sb.data) <= 30);
@@ -257,6 +302,118 @@ static void test_layout_fit_and_toggle(void) {
     assert(max_line_cols(sb.data) <= 50);
 }
 
+static void assert_clean_fit(TuiState *s, int64_t w, int64_t h) {
+    static char fbuf[32768], plain[32768];
+    StrBuf sb;
+    sb_init(&sb, fbuf, sizeof(fbuf));
+    render_frame(s, w, h, &sb);
+    assert(count_lines(sb.data) <= h);
+    assert(max_line_cols(sb.data) <= w);
+    strip_ansi(sb.data, plain, sizeof(plain));
+    assert(!contains(plain, "write  "));
+    assert(!contains(plain, "write │"));
+    assert(!contains(plain, "write\n"));
+    assert(!contains(plain, "↑ │"));
+    assert(!contains(plain, "↑  │"));
+    assert(!contains(plain, "↑\n"));
+    assert(!contains(plain, "wired │"));
+}
+
+static void test_high_load_no_dangling_and_fit(void) {
+    TuiState s;
+    memset(&s, 0, sizeof(s));
+    s.snap = snapshot_empty();
+    s.snap.cpus = 10;
+    s.snap.uptime = 2 * 86400 + 2 * 3600 + 20 * 60;
+    s.snap.load_1m_x100 = 167; s.snap.load_5m_x100 = 162; s.snap.load_15m_x100 = 157;
+    s.snap.cpu_x10 = 1000; s.snap.p_cores = 4; s.snap.e_cores = 6;
+    s.snap.cpu_p_x10 = 1000; s.snap.cpu_e_x10 = 1000;
+    s.snap.core_count = 10;
+    for (int i = 0; i < 10; i++) {
+        s.snap.core_slots[i] = i;
+        s.snap.core_kinds[i] = (i < 6) ? PROBE_CORE_E : PROBE_CORE_P;
+        s.snap.core_pcts[i] = 1000;
+    }
+    s.snap.gpu_x10 = 1000; s.snap.gpu_renderer_x10 = 1000; s.snap.gpu_tiler_x10 = 1000;
+    s.snap.gpu_mem_in_use = 1274202624LL;
+    s.snap.total_memory = 17179869184LL;
+    s.snap.mem_used = 11489037516LL; s.snap.mem_app = 6871947673LL;
+    s.snap.mem_wired = 1717986918LL; s.snap.mem_compressed = 2791728742LL;
+    s.snap.mem_cache = 4080218931LL; s.snap.mem_free = 1288490188LL;
+    s.snap.net_down = 123456789LL; s.snap.net_up = 98765432LL;
+    s.snap.net_sess_down = 1234567890LL; s.snap.net_sess_up = 987654321LL;
+    snprintf(s.snap.eth_name, sizeof(s.snap.eth_name), "en0");
+    snprintf(s.snap.eth_ip, sizeof(s.snap.eth_ip), "192.168.45.214");
+    s.snap.eth_down = 123456789LL; s.snap.eth_up = 98765432LL;
+    snprintf(s.snap.wifi_name, sizeof(s.snap.wifi_name), "en1");
+    snprintf(s.snap.wifi_ip, sizeof(s.snap.wifi_ip), "192.168.45.245");
+    s.snap.wifi_down = 12345678LL; s.snap.wifi_up = 5120000LL;
+    s.snap.disk_read = 512345678LL; s.snap.disk_write = 123456789LL;
+    s.snap.disk_sess_read = 163840; s.snap.disk_sess_write = 2202009;
+    s.snap.root_total = 245107195904LL; s.snap.root_used = 108125800000LL; s.snap.root_avail = 136981395904LL;
+    s.snap.temp_p = 985; s.snap.temp_e = 750; s.snap.temp_gpu = 910; s.snap.temp_soc = 874;
+    s.snap.temp_pmu2 = 744; s.snap.temp_ssd = 634;
+    s.snap.fan_rpm = 4900; s.snap.fan_max = 4900;
+    s.snap.power_system = 38750; s.snap.power_adapter = 39280;
+    s.snap.soc_package = 25520; s.snap.soc_cpu = 15150; s.snap.soc_gpu = 8080;
+    s.snap.soc_ane = 1000; s.snap.soc_dram = 1290; s.snap.soc_dcs = -1;
+    s.snap.smart_status_ok = 1; s.snap.smart_wear_remaining = 100; s.snap.smart_percentage_used = 0;
+    s.snap.smart_spare = 100; s.snap.smart_spare_threshold = 99; s.snap.smart_media_errors = 0;
+    s.snap.smart_written_tb_x100 = 528; s.snap.smart_read_tb_x100 = 612; s.snap.smart_temp_c_x10 = 329;
+    snprintf(s.snap.smart_model, sizeof(s.snap.smart_model), "APPLE SSD AP0256Z");
+    s.interval_s = 2; s.color = true; s.ascii = false;
+
+    assert_clean_fit(&s, 120, 30);
+    assert_clean_fit(&s, 120, 36);
+    assert_clean_fit(&s, 100, 29);
+    assert_clean_fit(&s, 80, 30);
+    assert_clean_fit(&s, 80, 48);
+    assert_clean_fit(&s, 56, 30);
+    s.force_full = true;
+    assert_clean_fit(&s, 36, 24);
+    assert_clean_fit(&s, 36, 48);
+    s.force_full = false;
+    s.compact = true;
+    assert_clean_fit(&s, 120, 30);
+    assert_clean_fit(&s, 72, 14);
+    assert_clean_fit(&s, 56, 14);
+    assert_clean_fit(&s, 36, 12);
+    assert_clean_fit(&s, 30, 12);
+
+    /* Compact non-color thermal cues (! critical, * warm) and mem comp */
+    static char fbuf[32768], plain[32768];
+    StrBuf sb;
+    sb_init(&sb, fbuf, sizeof(fbuf));
+    render_frame(&s, 120, 30, &sb);
+    strip_ansi(sb.data, plain, sizeof(plain));
+    assert(contains(plain, "98.5°!"));
+    assert(contains(plain, "75.0°*"));
+    assert(contains(plain, "comp 2.6 GiB"));
+
+    /* Full: DCS hidden when < 0, shown when >= 0, SMART wear 0% instead of used 0% */
+    s.compact = false;
+    sb_init(&sb, fbuf, sizeof(fbuf));
+    render_frame(&s, 120, 30, &sb);
+    strip_ansi(sb.data, plain, sizeof(plain));
+    assert(!contains(plain, "DCS    "));
+    assert(contains(plain, "wear 0%"));
+    assert(!contains(plain, "used 0%"));
+
+    s.snap.soc_dcs = 250;
+    sb_init(&sb, fbuf, sizeof(fbuf));
+    render_frame(&s, 120, 30, &sb);
+    strip_ansi(sb.data, plain, sizeof(plain));
+    assert(contains(plain, "DCS    "));
+
+    /* Light theme must not emit dark INK_TEXT (#d5dcf5) escape */
+    s.light_theme = true;
+    sb_init(&sb, fbuf, sizeof(fbuf));
+    render_frame(&s, 120, 30, &sb);
+    assert(!contains(sb.data, "\x1b[38;2;213;220;245m"));
+    assert(!contains(sb.data, "\x1b[1;38;2;213;220;245m"));
+    assert(contains(sb.data, "\x1b[38;2;107;116;137m"));
+}
+
 static void test_json_nulls_and_version(void) {
     Snapshot s = snapshot_empty();
     char buf[8192];
@@ -302,7 +459,7 @@ static void test_frame_diff_and_height_fit(void) {
     render_frame(&s, 120, 31, &sb);
     size_t len1 = sb.len;
     /* Right panel borders must reset SGR and re-emit INK_BORDER (no style bleed). */
-    assert(contains(f1, "\x1b[0m\x1b[38;2;92;102;138m │"));
+    assert(contains(f1, "\x1b[0m\x1b[38;2;110;121;163m │"));
     /* Identical frame diffs to just the sync wrapper. */
     size_t dlen = frame_diff(f1, len1, f1, len1, dbuf, sizeof(dbuf));
     assert(dlen > 0 && dlen < 32);
@@ -323,10 +480,12 @@ int main(void) {
     test_bars_and_sparklines();
     test_cli_and_keys();
     test_snapshot_json_escapes_and_nulls();
+    test_core_kind_contract();
     test_render_frame_smoke();
     test_layout_fit_and_toggle();
+    test_high_load_no_dangling_and_fit();
     test_json_nulls_and_version();
     test_frame_diff_and_height_fit();
-    printf("monitor_test: 8 passed, 0 failed\n");
+    printf("monitor_test: 10 passed, 0 failed\n");
     return 0;
 }
