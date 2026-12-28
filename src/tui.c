@@ -24,7 +24,6 @@ enum {
     INK_DISK,
     INK_THERM,
     INK_POWER,
-    INK_GPU,
     INK_AMBER,
     INK_RED,
     INK_COUNT
@@ -57,7 +56,6 @@ static const InkEntry g_palette[INK_COUNT] = {
     [INK_DISK]   = INK_DEF( 42, 195, 222,   14, 116, 144),
     [INK_THERM]  = INK_DEF(255, 158, 100,  194,  65,  12),
     [INK_POWER]  = INK_DEF(212, 160,  23,  146,  64,  14),
-    [INK_GPU]    = INK_DEF(244, 143, 177,  190,  24,  93),
     [INK_AMBER]  = INK_DEF(224, 175, 104,  180,  83,   9),
     [INK_RED]    = INK_DEF(247, 118, 142,  190,  18,  60),
 };
@@ -109,21 +107,14 @@ static int64_t permille_of(int64_t part, int64_t total) {
     return p > 1000 ? 1000 : p;
 }
 
-/* Semantic pressure escalation: calm domain color <75%, amber >=75%, red >=90%. */
-static uint32_t pressure_hex(int64_t permille, uint32_t normal_hex) {
+static uint32_t storage_hex(int64_t permille) {
     if (permille >= 900) return INK_RED;
     if (permille >= 750) return INK_AMBER;
-    return normal_hex;
+    return INK_DISK;
 }
 
-static uint32_t storage_hex(int64_t permille) {
-    return pressure_hex(permille, INK_DISK);
-}
-
-static uint32_t temp_hex(int64_t x10) {
-    if (x10 >= 850) return INK_RED;
-    if (x10 >= 700) return INK_AMBER;
-    return INK_THERM;
+static uint32_t memory_ink(int64_t level) {
+    return level == 4 ? INK_RED : level == 2 ? INK_AMBER : INK_MEM;
 }
 
 static const char *pad_left(const char *text, int64_t width, char *buf, size_t cap) {
@@ -395,32 +386,31 @@ static void panel_add_bar_line(Panel *p, const TuiState *s, const char *label,
 }
 
 static void format_window_label(int64_t total_s, char *buf, size_t cap) {
-    if (total_s <= 0) total_s = 1;
+    if (total_s <= 0) { snprintf(buf, cap, "--"); return; }
     if (total_s < 60) snprintf(buf, cap, "%" PRId64 "s", total_s);
     else if (total_s % 60 == 0) snprintf(buf, cap, "%" PRId64 "m", total_s / 60);
     else snprintf(buf, cap, "%" PRId64 "m%" PRId64 "s", total_s / 60, total_s % 60);
 }
 
 static void panel_add_spark_line(Panel *p, const TuiState *s, const History *h,
-                                 uint32_t hex, int64_t inner_w, int64_t sample_s, const char *tag) {
+                                 uint32_t hex, int64_t inner_w, const char *tag) {
     char win[24], label[48];
     int64_t tag_w = utf8_cols(tag);
     int64_t max_w = inner_w - tag_w - 2;
     if (max_w > 60) max_w = 60;
-    if (max_w < 4) max_w = 4;
-    /* Pick the widest sparkline whose formatted window label still fits;
-     * downward search avoids 5m52s <-> 6m <-> 6m24s fixed-point oscillation. */
+    if (max_w < 4) return;
+    /* Fit the label to the elapsed time of the visible samples. */
     int64_t spark_w = 4;
     for (int64_t cand = max_w; cand >= 4; cand--) {
-        format_window_label(cand * sample_s, win, sizeof(win));
+        size_t first = h->len > (size_t)cand ? h->len - (size_t)cand : 0;
+        int64_t span = h->len ? h->time_ms[h->len - 1] - h->time_ms[first] : 0;
+        format_window_label((span + 500) / 1000, win, sizeof(win));
         snprintf(label, sizeof(label), "%s%s ", win, tag);
         if (utf8_cols(label) + cand + 1 <= inner_w) {
             spark_w = cand;
             break;
         }
     }
-    format_window_label(spark_w * sample_s, win, sizeof(win));
-    snprintf(label, sizeof(label), "%s%s ", win, tag);
     char spark[256];
     spark_block(h->buf, h->len, spark_w, s->ascii, spark, sizeof(spark));
     int64_t have = (int64_t)h->len;
@@ -454,7 +444,7 @@ static void add_usage(Panel *p, const TuiState *s, int64_t width, bool expanded,
     format_percent_x10(usage, total, sizeof(total));
     format_percent_x10(a, left, sizeof(left));
     format_percent_x10(b, right, sizeof(right));
-    uint32_t bar_ink = pressure_hex(usage, p->title_hex);
+    uint32_t bar_ink = p->title_hex;
     if (!expanded && first) {
         char summary[128];
         snprintf(summary, sizeof(summary), "%s  %c:%s  %c:%s", total, *first, left, *second, right);
@@ -542,20 +532,7 @@ static void build_cpu(Panel *p, const TuiState *s, bool detailed, bool tall, boo
             }
         }
     }
-    if (detailed) panel_add_spark_line(p, s, &s->history, INK_CPU, inner_w, s->interval_s, "");
-}
-
-static void build_gpu(Panel *p, const TuiState *s, bool detailed, bool expanded, int64_t inner_w) {
-    char note[48] = "";
-    if (s->snap.gpu_mem_in_use >= 0) {
-        char mb[32];
-        snprintf(note, sizeof(note), "mem %s", format_bytes(s->snap.gpu_mem_in_use, mb, sizeof(mb)));
-    }
-    panel_init(p, "GPU", note, INK_GPU);
-    bool has_rt = s->snap.gpu_renderer_x10 >= 0 || s->snap.gpu_tiler_x10 >= 0;
-    add_usage(p, s, inner_w, expanded, s->snap.gpu_x10,
-              has_rt ? "Renderer " : NULL, s->snap.gpu_renderer_x10, "Tiler ", s->snap.gpu_tiler_x10);
-    if (detailed) panel_add_spark_line(p, s, &s->gpu_history, INK_GPU, inner_w, s->interval_s, "");
+    if (detailed) panel_add_spark_line(p, s, &s->history, INK_CPU, inner_w, "");
 }
 
 static void build_memory(Panel *p, const TuiState *s, bool detailed, int64_t inner_w) {
@@ -567,7 +544,7 @@ static void build_memory(Panel *p, const TuiState *s, bool detailed, int64_t inn
     snprintf(val, sizeof(val), "%s / %s",
         format_bytes(s->snap.mem_used, b1, sizeof(b1)),
         format_bytes(s->snap.total_memory, b2, sizeof(b2)));
-    panel_add_bar_line(p, s, inner_w >= 40 ? "Used    " : "", pm, pressure_hex(pm, INK_MEM), val, inner_w - 30, inner_w);
+    panel_add_bar_line(p, s, inner_w >= 40 ? "Used    " : "", pm, memory_ink(s->snap.memory_pressure), val, inner_w - 30, inner_w);
 
     Line *l1 = panel_add_line(p, inner_w);
     if (l1) {
@@ -709,7 +686,7 @@ static void build_network(Panel *p, const TuiState *s, bool detailed, int64_t in
         snprintf(tmp, sizeof(tmp), "  %s ", up_s);
         line_append_kv(l2, s, tmp, format_bytes(s->snap.net_sess_up, b1, sizeof(b1)), false, 0, false);
     }
-    if (detailed) panel_add_spark_line(p, s, &s->net_history, INK_NET, inner_w, s->interval_s, s->ascii ? " v" : " ↓");
+    if (detailed) panel_add_spark_line(p, s, &s->net_history, INK_NET, inner_w, s->ascii ? " v" : " ↓");
     add_iface_line(p, s, "Eth", s->snap.eth_name, s->snap.eth_ip, s->snap.eth_down, s->snap.eth_up, inner_w);
     add_iface_line(p, s, "Wi-Fi", s->snap.wifi_name, s->snap.wifi_ip, s->snap.wifi_down, s->snap.wifi_up, inner_w);
 }
@@ -721,7 +698,11 @@ static void append_smart_status(Line *line, const TuiState *s) {
 }
 
 static void build_disk(Panel *p, const TuiState *s, bool detailed, int64_t inner_w) {
+#ifdef __APPLE__
     panel_init(p, "Disk", "used incl. purgeable", INK_DISK);
+#else
+    panel_init(p, "Disk", "", INK_DISK);
+#endif
     char b1[32], b2[32], tmp[128];
 
     /* 1. I/O throughput */
@@ -790,62 +771,29 @@ static void build_disk(Panel *p, const TuiState *s, bool detailed, int64_t inner
     }
 }
 
-static void build_thermal(Panel *p, const TuiState *s, bool detailed, int64_t inner_w) {
-    panel_init(p, "Thermal*", s->ascii ? "scale 0-100 C" : "scale 0–100 °C", INK_THERM);
-    if (s->snap.thermal_state >= 0)
-        snprintf(p->note, sizeof(p->note), "%s  scale 0-100 C", format_thermal_state(s->snap.thermal_state));
-    int64_t bw = inner_w > 25 ? inner_w - 25 : 8;
-    char b1[32], b2[32], fan[48];
-    panel_add_bar_line(p, s, "P-Core  ", s->snap.temp_p, temp_hex(s->snap.temp_p),
-        pad_left(format_temp_x10(s->snap.temp_p, s->ascii, b1, sizeof(b1)), 7, b2, sizeof(b2)), bw, inner_w);
-    panel_add_bar_line(p, s, "E-Core  ", s->snap.temp_e, temp_hex(s->snap.temp_e),
-        pad_left(format_temp_x10(s->snap.temp_e, s->ascii, b1, sizeof(b1)), 7, b2, sizeof(b2)), bw, inner_w);
-    panel_add_bar_line(p, s, "GPU     ", s->snap.temp_gpu, temp_hex(s->snap.temp_gpu),
-        pad_left(format_temp_x10(s->snap.temp_gpu, s->ascii, b1, sizeof(b1)), 7, b2, sizeof(b2)), bw, inner_w);
-    panel_add_bar_line(p, s, "SoC Die ", s->snap.temp_soc, temp_hex(s->snap.temp_soc),
-        pad_left(format_temp_x10(s->snap.temp_soc, s->ascii, b1, sizeof(b1)), 7, b2, sizeof(b2)), bw, inner_w);
-    if (detailed) {
-        Line *l = panel_add_line(p, inner_w);
-        if (l) {
-            line_append_kv(l, s, "PMU2 ", format_temp_x10(s->snap.temp_pmu2, s->ascii, b1, sizeof(b1)), false, 0, false);
-            line_append_kv(l, s, "  SSD ", format_temp_x10(s->snap.temp_ssd, s->ascii, b1, sizeof(b1)), false, 0, false);
-        }
+static void append_source(Line *line, const TuiState *s) {
+    const Snapshot *v = &s->snap;
+    line_append_kv(line, s, "Source ", v->power_source[0] ? v->power_source : "--", false, 0, false);
+    if (v->adapter_rating > 0) {
+        char buf[32];
+        snprintf(buf, sizeof(buf), "%" PRId64 " W", v->adapter_rating);
+        line_append_kv(line, s, "  Rated ", buf, false, 0, false);
     }
-    if (s->snap.fan_rpm < 0) snprintf(fan, sizeof(fan), "--");
-    else if (s->snap.fan_max > 0) snprintf(fan, sizeof(fan), "%" PRId64 " / %" PRId64 " RPM", s->snap.fan_rpm, s->snap.fan_max);
-    else snprintf(fan, sizeof(fan), "%" PRId64 " RPM", s->snap.fan_rpm);
-    panel_add_bar_line(p, s, "Fan     ", permille_of(s->snap.fan_rpm, s->snap.fan_max), INK_THERM, fan, bw, inner_w);
 }
 
-static void build_power(Panel *p, const TuiState *s, bool detailed, int64_t inner_w) {
-    panel_init(p, "Power", "bars: share of SoC*", INK_POWER);
-    if (s->snap.low_power_mode >= 0 && inner_w >= 48)
-        snprintf(p->note, sizeof(p->note), "bars: share of SoC*  low power %s",
-                 format_low_power_mode(s->snap.low_power_mode));
-    char b1[32];
-    Line *l1 = panel_add_line(p, inner_w);
-    if (l1) {
-        line_append_kv(l1, s, "System ", format_watts_mw(s->snap.power_system, b1, sizeof(b1)), true, INK_TEXT, true);
-        line_append_kv(l1, s, "  Adapter ", format_watts_mw(s->snap.power_adapter, b1, sizeof(b1)), true, INK_TEXT, true);
-        line_append_kv(l1, s, "  SoC* ", format_watts_mw(s->snap.soc_package, b1, sizeof(b1)), true, INK_TEXT, true);
-    }
-    if (detailed) {
-        int64_t pwr_cadence = s->interval_s > THERMAL_MIN_SECONDS ? s->interval_s : THERMAL_MIN_SECONDS;
-        panel_add_spark_line(p, s, &s->power_history, INK_POWER, inner_w, pwr_cadence, "");
-    }
-    int64_t bw = inner_w > 24 ? inner_w - 24 : 8;
-    panel_add_bar_line(p, s, "CPU    ", permille_of(s->snap.soc_cpu, s->snap.soc_package), INK_POWER, format_watts_mw(s->snap.soc_cpu, b1, sizeof(b1)), bw, inner_w);
-    panel_add_bar_line(p, s, "GPU    ", permille_of(s->snap.soc_gpu, s->snap.soc_package), INK_POWER, format_watts_mw(s->snap.soc_gpu, b1, sizeof(b1)), bw, inner_w);
-    if (detailed) {
-        panel_add_bar_line(p, s, "ANE    ", permille_of(s->snap.soc_ane, s->snap.soc_package), INK_POWER, format_watts_mw(s->snap.soc_ane, b1, sizeof(b1)), bw, inner_w);
-        panel_add_bar_line(p, s, "DRAM   ", permille_of(s->snap.soc_dram, s->snap.soc_package), INK_POWER, format_watts_mw(s->snap.soc_dram, b1, sizeof(b1)), bw, inner_w);
-        if (s->snap.soc_dcs >= 0)
-            panel_add_bar_line(p, s, "DCS    ", permille_of(s->snap.soc_dcs, s->snap.soc_package), INK_POWER, format_watts_mw(s->snap.soc_dcs, b1, sizeof(b1)), bw, inner_w);
+static void build_power(Panel *p, const TuiState *s, int64_t width) {
+    panel_init(p, "Power", "", INK_POWER);
+    Line *line = panel_add_line(p, width);
+    if (line) append_source(line, s);
+    line = panel_add_line(p, width);
+    if (line) {
+        line_append_kv(line, s, "Thermal ", format_thermal_state(s->snap.thermal_state), false, 0, false);
+        line_append_kv(line, s, "  low power ", format_low_power_mode(s->snap.low_power_mode), false, 0, false);
     }
 }
 
 /* Columns borrow panel lines for one frame. NULL represents a blank row. */
-static Panel g_panels[7];
+static Panel g_panels[5];
 typedef struct {
     const Line *rows[COL_MAX_ROWS];
     size_t count;
@@ -900,19 +848,8 @@ static const char *compact_temp(int64_t x10, bool ascii, char *buf, size_t cap) 
     return buf;
 }
 
-static void append_compact_temp(Line *l, const TuiState *s, const char *prefix, int64_t x10) {
-    char tb[24], full[32];
-    compact_temp(x10, s->ascii, tb, sizeof(tb));
-    const char *mark = x10 >= 850 ? "!" : (x10 >= 700 ? "*" : "");
-    snprintf(full, sizeof(full), "%s%s", tb, mark);
-    if (!line_can_fit(l, utf8_cols(prefix) + utf8_cols(full))) return;
-    line_dim(l, s, prefix);
-    bool hot = x10 >= 700;
-    line_acc(l, s, hot ? temp_hex(x10) : INK_TEXT, hot, full);
-}
-
 /* Only use spare rows. Existing readings keep priority on small terminals. */
-static void add_details(Panel *memory, Panel *network, Panel *power,
+static void add_details(Panel *memory, Panel *network,
                         const TuiState *s, int64_t width, int64_t left_room, int64_t right_room) {
     const Snapshot *v = &s->snap;
     char buf[32];
@@ -922,11 +859,10 @@ static void add_details(Panel *memory, Panel *network, Panel *power,
             line_append_kv(line, s, "pageouts ", format_count(v->vm.pageouts, buf, sizeof(buf)), false, 0, false);
             line_append_kv(line, s, "  comp ", format_count(v->vm.compressions, buf, sizeof(buf)), false, 0, false);
             line_append_kv(line, s, "  decomp ", format_count(v->vm.decompressions, buf, sizeof(buf)), false, 0, false);
-            left_room--;
         }
     }
     const WifiRadio *wifi = &v->radio;
-    if (left_room > 0 && (wifi->rssi || wifi->noise || wifi->channel || wifi->phy[0])) {
+    if (right_room > 0 && (wifi->rssi || wifi->noise || wifi->channel || wifi->phy[0])) {
         Line *line = panel_add_line(network, width);
         if (line) {
             line_dim(line, s, "Wi-Fi");
@@ -941,16 +877,6 @@ static void add_details(Panel *memory, Panel *network, Panel *power,
             if (wifi->channel)
                 line_append_kv(line, s, " ch ", format_count(wifi->channel, buf, sizeof(buf)), false, 0, false);
             if (wifi->phy[0]) line_append_kv(line, s, " ", wifi->phy, false, 0, false);
-        }
-    }
-    if (right_room > 0 && (v->power_source[0] || v->adapter_rating > 0)) {
-        Line *line = panel_add_line(power, width);
-        if (line) {
-            if (v->power_source[0]) line_append_kv(line, s, "Source ", v->power_source, false, 0, false);
-            if (v->adapter_rating > 0) {
-                snprintf(buf, sizeof(buf), "%" PRId64 " W", v->adapter_rating);
-                line_append_kv(line, s, line->cols ? "  Rated " : "Rated ", buf, false, 0, false);
-            }
         }
     }
 }
@@ -991,8 +917,6 @@ static void build_footer_line(Line *ftr, const TuiState *s, int64_t content_w, c
     char fright[64], cdesc[32], pdesc[32];
     if (s->paused) {
         snprintf(fright, sizeof(fright), "paused");
-    } else if (s->interval_s < THERMAL_MIN_SECONDS) {
-        snprintf(fright, sizeof(fright), "refresh %" PRId64 "s%stherm/power >=%ds", s->interval_s, sep, THERMAL_MIN_SECONDS);
     } else {
         snprintf(fright, sizeof(fright), "refresh %" PRId64 "s", s->interval_s);
     }
@@ -1017,15 +941,6 @@ static void build_footer_line(Line *ftr, const TuiState *s, int64_t content_w, c
     }
 
     int64_t fgap = content_w - ftr->cols - utf8_cols(fright);
-    if (fgap <= 1 && !s->paused && s->interval_s < THERMAL_MIN_SECONDS) {
-        snprintf(fright, sizeof(fright), "refresh %" PRId64 "s", s->interval_s);
-        fgap = content_w - ftr->cols - utf8_cols(fright);
-    }
-    const char *legend = "  * unverified";
-    if (fgap > utf8_cols(legend) + 1 && (s->mode & SAMPLE_THERMAL)) {
-        line_dim(ftr, s, legend);
-        fgap -= utf8_cols(legend);
-    }
     if (fgap > 1) {
         line_append_spaces(ftr, fgap);
         line_dim(ftr, s, fright);
@@ -1035,7 +950,7 @@ static void build_footer_line(Line *ftr, const TuiState *s, int64_t content_w, c
 static void compact_capacity(Line *line, const TuiState *s, int64_t usage, uint32_t ink,
                              int64_t bar_width, int64_t used, int64_t total) {
     char a[32], b[32], value[80];
-    if (bar_width > 0) line_bar(line, s, usage, pressure_hex(usage, ink), bar_width);
+    if (bar_width > 0) line_bar(line, s, usage, ink, bar_width);
     if (line->max_cols >= 96) {
         pad_left(format_percent_x10(usage, a, sizeof(a)), 6, b, sizeof(b));
         line_pri(line, s, b);
@@ -1065,7 +980,7 @@ static void render_compact_frame(const TuiState *s, int64_t width, int64_t heigh
     uptime_str(s->snap.uptime, up, sizeof(up));
 
     sb_puts(frame, "\x1b[?2026h\x1b[H");
-    int64_t card_rows = (rules ? 10 : 8) + 2 + (s->diag ? 1 : 0);
+    int64_t card_rows = (rules ? 9 : 7) + 2 + (s->diag ? 1 : 0);
     int64_t top_pad = (height > card_rows) ? (height - card_rows) / 2 : 0;
     for (int64_t t = 0; t < top_pad; t++) sb_puts(frame, "\x1b[0m\x1b[K\r\n");
 
@@ -1081,11 +996,11 @@ static void render_compact_frame(const TuiState *s, int64_t width, int64_t heigh
     Panel *card = &g_panels[0];
     panel_init(card, "", "", 0);
 
-    /* 1. CPU */
+    /* CPU */
     Line *r_cpu = panel_add_line(card, inner_w);
     if (r_cpu) {
         line_acc(r_cpu, s, INK_CPU, true, "CPU     ");
-        if (inner_w >= 26) line_bar(r_cpu, s, s->snap.cpu_x10, pressure_hex(s->snap.cpu_x10, INK_CPU), bar_w);
+        if (inner_w >= 26) line_bar(r_cpu, s, s->snap.cpu_x10, INK_CPU, bar_w);
         snprintf(tmp, sizeof(tmp), " %s", pad_left(format_percent_x10(s->snap.cpu_x10, b1, sizeof(b1)), 5, b2, sizeof(b2)));
         line_pri(r_cpu, s, tmp);
         if (s->snap.p_cores > 0 || s->snap.e_cores > 0) {
@@ -1102,35 +1017,16 @@ static void render_compact_frame(const TuiState *s, int64_t width, int64_t heigh
             if (line_can_fit(r_cpu, utf8_cols(tmp))) line_dim(r_cpu, s, tmp);
         }
     }
-    /* 2. GPU */
-    Line *r_gpu = panel_add_line(card, inner_w);
-    if (r_gpu) {
-        line_acc(r_gpu, s, INK_GPU, true, "GPU     ");
-        if (inner_w >= 26) line_bar(r_gpu, s, s->snap.gpu_x10, pressure_hex(s->snap.gpu_x10, INK_GPU), bar_w);
-        snprintf(tmp, sizeof(tmp), " %s", pad_left(format_percent_x10(s->snap.gpu_x10, b1, sizeof(b1)), 5, b2, sizeof(b2)));
-        line_pri(r_gpu, s, tmp);
-        if (s->snap.gpu_renderer_x10 >= 0 || s->snap.gpu_tiler_x10 >= 0) {
-            pad_left(format_percent_x10(s->snap.gpu_renderer_x10, b1, sizeof(b1)), 5, b2, sizeof(b2));
-            pad_left(format_percent_x10(s->snap.gpu_tiler_x10, b3, sizeof(b3)), 5, b4, sizeof(b4));
-            const char *lead = inner_w >= 96 ? "    R:" : "  R:";
-            snprintf(tmp, sizeof(tmp), "%s%s T:%s", lead, b2, b4);
-            if (line_can_fit(r_gpu, utf8_cols(tmp))) {
-                line_dim(r_gpu, s, lead); line_val(r_gpu, s, b2);
-                line_dim(r_gpu, s, " T:"); line_val(r_gpu, s, b4);
-            }
-        }
-        if (s->snap.gpu_mem_in_use >= 0 && inner_w >= 58) {
-            snprintf(lbl, sizeof(lbl), "%smem ", sep);
-            line_append_kv(r_gpu, s, lbl, format_bytes(s->snap.gpu_mem_in_use, b1, sizeof(b1)), false, 0, false);
-        }
-    }
-    /* 3. Memory */
+    /* Memory */
     Line *r_mem = panel_add_line(card, inner_w);
     if (r_mem) {
         int64_t mem_pm = permille_of(s->snap.mem_used, s->snap.total_memory);
         line_acc(r_mem, s, INK_MEM, true, "Memory  ");
-        compact_capacity(r_mem, s, mem_pm, INK_MEM, inner_w >= 34 ? bar_w : 0,
+        compact_capacity(r_mem, s, mem_pm, memory_ink(s->snap.memory_pressure), inner_w >= 34 ? bar_w : 0,
                          s->snap.mem_used, s->snap.total_memory);
+        if (s->snap.memory_pressure > 1)
+            line_append_kv(r_mem, s, "  ", format_memory_pressure(s->snap.memory_pressure), true,
+                           memory_ink(s->snap.memory_pressure), true);
         if (s->snap.mem_app >= 0 || s->snap.mem_wired >= 0) {
             snprintf(lbl, sizeof(lbl), "%sapp ", sep);
             if (line_append_kv(r_mem, s, lbl, format_bytes(s->snap.mem_app, b1, sizeof(b1)), false, 0, false)) {
@@ -1141,7 +1037,7 @@ static void render_compact_frame(const TuiState *s, int64_t width, int64_t heigh
             }
         }
     }
-    /* 4. Network */
+    /* Network */
     Line *r_net = panel_add_line(card, inner_w);
     if (r_net) {
         line_acc(r_net, s, INK_NET, true, "Network ");
@@ -1192,7 +1088,7 @@ static void render_compact_frame(const TuiState *s, int64_t width, int64_t heigh
             }
         }
     }
-    /* 5. Disk */
+    /* Disk */
     Line *r_dsk = panel_add_line(card, inner_w);
     if (r_dsk) {
         int64_t rpm = permille_of(s->snap.root_used, s->snap.root_total);
@@ -1217,41 +1113,18 @@ static void render_compact_frame(const TuiState *s, int64_t width, int64_t heigh
             line_append_kv(r_dsk, s, lbl, dr, false, 0, false);
         }
     }
-    /* 6. Thermal + Fan */
-    Line *r_thm = panel_add_line(card, inner_w);
-    if (r_thm) {
-        line_acc(r_thm, s, INK_THERM, true, "Thermal*");
-        append_compact_temp(r_thm, s, " P ", s->snap.temp_p);
-        snprintf(tmp, sizeof(tmp), "%sE ", sep); append_compact_temp(r_thm, s, tmp, s->snap.temp_e);
-        snprintf(tmp, sizeof(tmp), "%sGPU ", sep); append_compact_temp(r_thm, s, tmp, s->snap.temp_gpu);
-        snprintf(tmp, sizeof(tmp), "%sSoC ", sep); append_compact_temp(r_thm, s, tmp, s->snap.temp_soc);
-        if (s->snap.fan_rpm < 0) snprintf(b1, sizeof(b1), "--");
-        else snprintf(b1, sizeof(b1), "%" PRId64 " RPM", s->snap.fan_rpm);
-        snprintf(lbl, sizeof(lbl), "%sFan ", sep);
-        line_append_kv(r_thm, s, lbl, b1, false, 0, false);
-        if (s->snap.thermal_state >= 0)
-            line_append_kv(r_thm, s, sep, format_thermal_state(s->snap.thermal_state), false, 0, false);
+    Line *thermal = panel_add_line(card, inner_w);
+    if (thermal) {
+        line_acc(thermal, s, INK_THERM, true, "Thermal ");
+        line_val(thermal, s, format_thermal_state(s->snap.thermal_state));
+        line_append_kv(thermal, s, "  low power ", format_low_power_mode(s->snap.low_power_mode), false, 0, false);
     }
-    /* 7. Power */
-    Line *r_pwr = panel_add_line(card, inner_w);
-    if (r_pwr) {
-        line_acc(r_pwr, s, INK_POWER, true, "Power   ");
-        line_append_kv(r_pwr, s, "System ", format_watts_mw(s->snap.power_system, b1, sizeof(b1)), true, INK_TEXT, true);
-        snprintf(lbl, sizeof(lbl), "%sSoC* ", sep);
-        line_append_kv(r_pwr, s, lbl, format_watts_mw(s->snap.soc_package, b1, sizeof(b1)), true, INK_TEXT, true);
-        if (s->snap.soc_package >= 0) {
-            char cp[24], gp[24], detail[72];
-            format_watts_mw(s->snap.soc_cpu, cp, sizeof(cp));
-            format_watts_mw(s->snap.soc_gpu, gp, sizeof(gp));
-            snprintf(detail, sizeof(detail), " (CPU %s GPU %s)", cp, gp);
-            if (line_can_fit(r_pwr, utf8_cols(detail))) {
-                line_dim(r_pwr, s, " (CPU "); line_val(r_pwr, s, cp);
-                line_dim(r_pwr, s, " GPU "); line_val(r_pwr, s, gp);
-                line_dim(r_pwr, s, ")");
-            }
-        }
+    Line *power = panel_add_line(card, inner_w);
+    if (power) {
+        line_acc(power, s, INK_POWER, true, "Power   ");
+        append_source(power, s);
     }
-    /* 8. SMART */
+    /* SMART */
     Line *r_smt = panel_add_line(card, inner_w);
     if (r_smt) {
         format_whole_percent(s->snap.smart_wear_remaining, b1, sizeof(b1));
@@ -1290,8 +1163,8 @@ static void render_compact_frame(const TuiState *s, int64_t width, int64_t heigh
         line_init(&dl, content_w);
         char dbuf[256];
         snprintf(dbuf, sizeof(dbuf),
-            "diag mask 0x%x (compact): net %" PRId64 "ms disk %" PRId64 "ms therm %" PRId64 "ms gpu %" PRId64 "ms smart %" PRId64 "ms wake %" PRId64 " tick %" PRIu64,
-            (unsigned)s->mode, s->net_ms, s->disk_ms, s->therm_ms, s->gpu_ms, s->smart_ms, s->wake_count, s->ticks);
+            "diag mask 0x%x (compact): net %" PRId64 "ms disk %" PRId64 "ms smart %" PRId64 "ms wake %" PRId64 " tick %" PRIu64,
+            (unsigned)s->mode, s->net_ms, s->disk_ms, s->smart_ms, s->wake_count, s->ticks);
         line_dim(&dl, s, dbuf);
         sb_putn(frame, dl.raw, dl.len);
         sb_puts(frame, "\x1b[0m\x1b[K");
@@ -1342,23 +1215,21 @@ void render_frame(TuiState *s, int64_t width, int64_t height, StrBuf *frame) {
 
     bool expanded = wide && detailed && s->snap.core_count <= 10;
     build_cpu(&g_panels[0], s, detailed, tall, expanded, inner_w);
-    build_gpu(&g_panels[1], s, detailed, expanded, inner_w);
-    build_memory(&g_panels[2], s, detailed, inner_w);
+    build_memory(&g_panels[1], s, detailed, inner_w);
+    build_power(&g_panels[2], s, inner_w);
     build_network(&g_panels[3], s, detailed, inner_w);
     build_disk(&g_panels[4], s, detailed, inner_w);
-    build_thermal(&g_panels[5], s, detailed, inner_w);
-    build_power(&g_panels[6], s, detailed, inner_w);
 
     if (wide && detailed) {
         /* Each column has one heading per panel and a gap between panels. */
-        int64_t left_room = body_budget - 7, right_room = body_budget - 5;
-        for (int i = 0; i < 4; i++) left_room -= (int64_t)g_panels[i].count;
-        for (int i = 4; i < 7; i++) right_room -= (int64_t)g_panels[i].count;
-        add_details(&g_panels[2], &g_panels[3], &g_panels[6], s, inner_w, left_room, right_room);
+        int64_t left_room = body_budget - 5, right_room = body_budget - 3;
+        for (int i = 0; i < 3; i++) left_room -= (int64_t)g_panels[i].count;
+        for (int i = 3; i < 5; i++) right_room -= (int64_t)g_panels[i].count;
+        add_details(&g_panels[1], &g_panels[3], s, inner_w, left_room, right_room);
     }
     Column left = {0}, right = {0};
-    for (int i = 0; i < 7; i++)
-        add_panel(wide && i >= 4 ? &right : &left, &g_panels[i], s, inner_w, wide || detailed);
+    for (int i = 0; i < 5; i++)
+        add_panel(wide && i >= 3 ? &right : &left, &g_panels[i], s, inner_w, wide || detailed);
 
     size_t rows = left.count > right.count ? left.count : right.count;
     int64_t spare = body_budget - (int64_t)rows;
@@ -1373,7 +1244,7 @@ void render_frame(TuiState *s, int64_t width, int64_t height, StrBuf *frame) {
     }
 
     Line ftr;
-    build_footer_line(&ftr, s, content_w, "compact");
+    build_footer_line(&ftr, s, content_w, spare < 0 ? "compact (clipped)" : "compact");
     sb_repeat_c(frame, ' ', (size_t)side_pad);
     sb_putn(frame, ftr.raw, ftr.len);
     sb_puts(frame, "\x1b[0m\x1b[K");
@@ -1385,8 +1256,8 @@ void render_frame(TuiState *s, int64_t width, int64_t height, StrBuf *frame) {
         line_init(&dl, content_w);
         char dbuf[256];
         snprintf(dbuf, sizeof(dbuf),
-            "diag mask 0x%x: net %" PRId64 "ms disk %" PRId64 "ms therm %" PRId64 "ms gpu %" PRId64 "ms smart %" PRId64 "ms classify x%" PRId64 " ip x%" PRId64 " wake %" PRId64 " tick %" PRIu64,
-            (unsigned)s->mode, s->net_ms, s->disk_ms, s->therm_ms, s->gpu_ms, s->smart_ms,
+            "diag mask 0x%x: net %" PRId64 "ms disk %" PRId64 "ms smart %" PRId64 "ms classify x%" PRId64 " ip x%" PRId64 " wake %" PRId64 " tick %" PRIu64,
+            (unsigned)s->mode, s->net_ms, s->disk_ms, s->smart_ms,
             s->classify_count, s->ip_count, s->wake_count, s->ticks);
         line_dim(&dl, s, dbuf);
         sb_putn(frame, dl.raw, dl.len);
@@ -1396,25 +1267,18 @@ void render_frame(TuiState *s, int64_t width, int64_t height, StrBuf *frame) {
 }
 
 static void refresh_tui_state(TuiState *s) {
-    s->snap = sample_live(s->mode, false);
+    s->snap = sample_live(s->mode);
     if (s->diag) {
-        s->gpu_ms = probe_diag_gpu_ms();
         s->smart_ms = probe_diag_smart_ms();
-        s->therm_ms = probe_diag_therm_ms();
         s->net_ms = probe_diag_net_ms();
         s->disk_ms = probe_diag_disk_ms();
         s->classify_count = probe_diag_classify_count();
         s->ip_count = probe_diag_ip_count();
         s->wake_count = probe_diag_wake_count();
     }
-    history_push(&s->history, spark_char(s->snap.cpu_x10));
-    history_push(&s->gpu_history, spark_char(s->snap.gpu_x10));
-    history_push(&s->net_history, spark_rate_char(s->snap.net_down));
-    int64_t therm_seq = probe_diag_therm_seq();
-    if (therm_seq != s->last_therm_seq) {
-        s->last_therm_seq = therm_seq;
-        history_push(&s->power_history, spark_power_char(s->snap.power_system));
-    }
+    int64_t now = probe_now_ms();
+    history_push(&s->history, spark_char(s->snap.cpu_x10), now);
+    history_push(&s->net_history, spark_rate_char(s->snap.net_down), now);
 }
 
 KeyAction handle_key_byte(TuiState *s, int64_t key) {
@@ -1601,19 +1465,19 @@ int run_tui(SampleMask mode, bool diag, int64_t interval_s, bool compact,
             int64_t next_at = state.last_refresh_ms + state.interval_s * 1000;
             if (next_early_ms > 0 && next_early_ms < next_at) next_at = next_early_ms;
             int64_t rem = next_at - now;
-            if (rem <= 0) {
-                state.last_refresh_ms = now;
-                next_early_ms = 0;
-                refresh_tui_state(&state);
-                state.ticks++;
-                dirty = true;
-                continue;
-            }
-            wait_ms = rem;
+            wait_ms = rem > 0 ? rem : 0;
         }
 
         int64_t key = term_poll_key(wait_ms);
         if (key == -2) break;
+        /* Poll even on overdue ticks so a slow sampler cannot starve input. */
+        if (key < 0 && wait_ms == 0) {
+            state.last_refresh_ms = now;
+            next_early_ms = 0;
+            refresh_tui_state(&state);
+            state.ticks++;
+            dirty = true;
+        }
         if (key >= 0) {
             bool was_paused = state.paused;
             int64_t saved_refresh_ms = state.last_refresh_ms;

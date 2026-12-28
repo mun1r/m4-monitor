@@ -1,6 +1,7 @@
 /* Comprehensive pure C11 unit tests for formatters, CLI, JSON, and TUI layout.
  * Compiled and executed under -Wall -Wextra -Werror -fsanitize=address,undefined. */
 #include "cli.h"
+#include "sampler_internal.h"
 #include "snapshot.h"
 #include "tui.h"
 #include <assert.h>
@@ -27,7 +28,6 @@ static void test_formatters(void) {
     assert(strcmp(format_percent_x10(123, b, sizeof(b)), "12.3%") == 0);
     assert(strcmp(format_temp_x10(487, false, b, sizeof(b)), "48.7 °C") == 0);
     assert(strcmp(format_temp_x10(487, true, b, sizeof(b)), "48.7 C") == 0);
-    assert(strcmp(format_watts_mw(4250, b, sizeof(b)), "4.25 W") == 0);
     assert(strcmp(format_tb_x100(512, b, sizeof(b)), "5.12 TB") == 0);
     assert(strcmp(uptime_str(90061, b, sizeof(b)), "1d 1h 1m") == 0);
     assert(strcmp(format_loadavg(186, 168, 166, b, sizeof(b)), "1.86 1.68 1.66") == 0);
@@ -185,10 +185,6 @@ static void test_render_frame_smoke(void) {
     s.snap.e_cores = 6;
     s.snap.cpu_p_x10 = 4;
     s.snap.cpu_e_x10 = 190;
-    s.snap.gpu_x10 = 140;
-    s.snap.gpu_renderer_x10 = 130;
-    s.snap.gpu_tiler_x10 = 140;
-    s.snap.gpu_mem_in_use = 277243494;
     s.interval_s = 2;
     s.color = true;
     s.ascii = false;
@@ -205,13 +201,10 @@ static void test_render_frame_smoke(void) {
     assert(contains(sb.data, "Life "));
     assert(contains(sb.data, "wear "));
     assert(!contains(sb.data, "used --"));
-    assert(contains(sb.data, "P-Core  "));
-    assert(contains(sb.data, "SoC Die "));
-    assert(contains(sb.data, "scale 0–100 °C"));
-    assert(contains(sb.data, "bars: share of SoC"));
-    assert(contains(sb.data, "5m "));
+    assert(!contains(sb.data, "GPU"));
+    assert(contains(sb.data, "Thermal "));
     assert(contains(sb.data, "compact"));
-    assert(contains(sb.data, "refresh 2s · therm/power >=6s"));
+    assert(contains(sb.data, "refresh 2s"));
     assert(count_lines(sb.data) <= 30);
 
     s.diag = true;
@@ -225,13 +218,10 @@ static void test_render_frame_smoke(void) {
     render_frame(&s, 80, 14, &sb);
     assert(contains(sb.data, "M4 Monitor"));
     assert(contains(sb.data, "CPU   "));
-    assert(contains(sb.data, "GPU   "));
-    assert(contains(sb.data, "· mem "));
     assert(contains(sb.data, "Memory"));
     assert(contains(sb.data, "Network"));
     assert(contains(sb.data, "Disk"));
     assert(contains(sb.data, "Thermal"));
-    assert(contains(sb.data, "· GPU "));
     assert(!contains(sb.data, "╭"));
     assert(contains(sb.data, "────"));
     assert(contains(sb.data, "Power "));
@@ -356,8 +346,6 @@ static void test_high_load_no_dangling_and_fit(void) {
         s.snap.core_kinds[i] = (i < 6) ? PROBE_CORE_E : PROBE_CORE_P;
         s.snap.core_pcts[i] = 1000;
     }
-    s.snap.gpu_x10 = 1000; s.snap.gpu_renderer_x10 = 1000; s.snap.gpu_tiler_x10 = 1000;
-    s.snap.gpu_mem_in_use = 1274202624LL;
     s.snap.total_memory = 17179869184LL;
     s.snap.mem_used = 11489037516LL; s.snap.mem_app = 6871947673LL;
     s.snap.mem_wired = 1717986918LL; s.snap.mem_compressed = 2791728742LL;
@@ -373,12 +361,6 @@ static void test_high_load_no_dangling_and_fit(void) {
     s.snap.disk_read = 512345678LL; s.snap.disk_write = 123456789LL;
     s.snap.disk_sess_read = 163840; s.snap.disk_sess_write = 2202009;
     s.snap.root_total = 245107195904LL; s.snap.root_used = 108125800000LL; s.snap.root_avail = 136981395904LL;
-    s.snap.temp_p = 985; s.snap.temp_e = 750; s.snap.temp_gpu = 910; s.snap.temp_soc = 874;
-    s.snap.temp_pmu2 = 744; s.snap.temp_ssd = 634;
-    s.snap.fan_rpm = 4900; s.snap.fan_max = 4900;
-    s.snap.power_system = 38750; s.snap.power_adapter = 39280;
-    s.snap.soc_package = 25520; s.snap.soc_cpu = 15150; s.snap.soc_gpu = 8080;
-    s.snap.soc_ane = 1000; s.snap.soc_dram = 1290; s.snap.soc_dcs = -1;
     s.snap.smart_status_ok = 1; s.snap.smart_wear_remaining = 100; s.snap.smart_percentage_used = 0;
     s.snap.smart_spare = 100; s.snap.smart_spare_threshold = 99; s.snap.smart_media_errors = 0;
     s.snap.smart_written_tb_x100 = 528; s.snap.smart_read_tb_x100 = 612; s.snap.smart_temp_c_x10 = 329;
@@ -420,20 +402,16 @@ static void test_high_load_no_dangling_and_fit(void) {
         }
     }
 
-    /* Compact non-color thermal cues (! critical, * warm) and mem comp */
     sb_init(&sb, fbuf, sizeof(fbuf));
     render_frame(&s, 120, 30, &sb);
     strip_ansi(sb.data, plain, sizeof(plain));
-    assert(contains(plain, "98.5°!"));
-    assert(contains(plain, "75.0°*"));
+    assert(!contains(plain, "Fan "));
     assert(contains(plain, "comp 2.6 GiB"));
 
-    /* Full: DCS hidden when < 0, shown when >= 0, SMART wear 0% instead of used 0% */
     s.compact = false;
     sb_init(&sb, fbuf, sizeof(fbuf));
     render_frame(&s, 120, 30, &sb);
     strip_ansi(sb.data, plain, sizeof(plain));
-    assert(!contains(plain, "DCS    "));
     assert(contains(plain, "wear 0%"));
     assert(!contains(plain, "used 0%"));
 
@@ -444,37 +422,29 @@ static void test_high_load_no_dangling_and_fit(void) {
     s.snap.wifi_link_bps = 866000000;
     s.snap.thermal_state = 1;
     s.snap.low_power_mode = 1;
-    s.snap.soc_dcs = 250;
     sb_init(&sb, fbuf, sizeof(fbuf));
     render_frame(&s, 120, 30, &sb);
     strip_ansi(sb.data, plain, sizeof(plain));
-    assert(contains(plain, "DCS    "));
+    assert(!contains(plain, "SoC"));
     assert(contains(plain, "812 processes"));
     assert(contains(plain, "pressure Warning"));
     assert(contains(plain, "swap 1.0 GiB"));
     assert(contains(plain, "Eth 1 Gbps  Wi-Fi 866 Mbps"));
-    assert(contains(plain, "Fair  scale"));
+    assert(contains(plain, "Thermal Fair"));
     assert(contains(plain, "low power On"));
-    assert(contains(plain, "Thermal*"));
-    assert(contains(plain, "SoC*"));
     assert(contains(plain, "Performance"));
-    assert(contains(plain, "Renderer"));
     assert(contains(plain, "Wi-Fi"));
-    assert(contains(plain, "Fan "));
     assert_clean_fit(&s, 100, 30);
     assert_clean_fit(&s, 120, 30);
 
-    /* Footer hides "therm/power >=6s" when interval >= 6 and sparkline converges */
     s.interval_s = 8;
     sb_init(&sb, fbuf, sizeof(fbuf));
     render_frame(&s, 120, 36, &sb);
     strip_ansi(sb.data, plain, sizeof(plain));
     assert(contains(plain, "refresh 8s"));
-    assert(!contains(plain, "therm/power >=6s"));
-    assert(!contains(plain, "6m ↓ "));
     s.interval_s = 2;
 
-    /* Narrow compact: no mid-word footer chop, no trailing space, atomic P:/E: and R:/T: */
+    /* Narrow compact: no mid-word footer chop, no trailing space, atomic P:/E: */
     s.compact = true;
     sb_init(&sb, fbuf, sizeof(fbuf));
     render_frame(&s, 40, 12, &sb);
@@ -485,7 +455,6 @@ static void test_high_load_no_dangling_and_fit(void) {
     render_frame(&s, 30, 12, &sb);
     strip_ansi(sb.data, plain, sizeof(plain));
     assert(!contains(plain, "P:") || contains(plain, "E:"));
-    assert(!contains(plain, "R:") || contains(plain, "T:"));
     assert(!contains(plain, " \n"));
     size_t plen = strlen(plain);
     assert(plen > 0 && plain[plen - 1] != ' ');
@@ -511,6 +480,9 @@ static void test_json_nulls_and_version(void) {
     assert(contains(sb.data, "\"memory_total_bytes\":null"));
     assert(contains(sb.data, "\"thermal_state\":null"));
     assert(contains(sb.data, "\"low_power_mode\":null"));
+    assert(!contains(sb.data, "gpu_"));
+    assert(!contains(sb.data, "power_mw"));
+    assert(!contains(sb.data, "fan_rpm"));
     assert(contains(sb.data, "\"memory_pressure\":null"));
     assert(contains(sb.data, "\"memory_pressure_level\":null"));
     assert(contains(sb.data, "\"processes\":null"));
@@ -651,7 +623,42 @@ static void test_frame_diff_and_height_fit(void) {
     assert(frame_diff(NULL, 0, f2, sb.len, dbuf, sizeof(dbuf)) == 0);
 }
 
+static void test_live_contracts(void) {
+    assert(arg_action("--tui-no-smart") == CLI_TUI_NO_SMART);
+    assert(arg_action("--tui-no-gpu") == CLI_TUI_NO_SMART);
+    probe_net_invalidate();
+    assert(probe_net_down_bps() == -1 && probe_net_up_bps() == -1);
+    assert(probe_wifi_down_bps() == -1 && probe_eth_up_bps() == -1);
+    assert(probe_eth_link_speed_bps() == -1 && probe_wifi_link_speed_bps() == -1);
+
+    TuiState s = {0};
+    s.snap = snapshot_empty();
+    s.snap.total_memory = 1000;
+    s.snap.mem_used = 950;
+    s.snap.cpu_x10 = 990;
+    s.snap.memory_pressure = 1;
+    s.interval_s = 8;
+    s.color = true;
+    history_push(&s.history, '.', 1000);
+    history_push(&s.history, ':', 4000);
+    history_push(&s.history, '@', 12000);
+    static char buf[32768];
+    StrBuf out;
+    sb_init(&out, buf, sizeof(buf));
+    render_frame(&s, 120, 30, &out);
+    assert(contains(buf, "11s "));
+    assert(contains(buf, "\x1b[38;2;187;154;247m"));
+    assert(contains(buf, "\x1b[38;2;122;162;247m"));
+    s.compact = true;
+    s.snap.memory_pressure = 4;
+    sb_init(&out, buf, sizeof(buf));
+    render_frame(&s, 80, 14, &out);
+    assert(contains(buf, "Critical"));
+    assert(contains(buf, "\x1b[38;2;247;118;142m"));
+}
+
 int main(void) {
+    test_live_contracts();
     test_formatters();
     test_bars_and_sparklines();
     test_cli_and_keys();
@@ -663,6 +670,6 @@ int main(void) {
     test_json_nulls_and_version();
     test_system_metrics();
     test_frame_diff_and_height_fit();
-    printf("monitor_test: 11 passed, 0 failed\n");
+    printf("monitor_test: 12 passed, 0 failed\n");
     return 0;
 }

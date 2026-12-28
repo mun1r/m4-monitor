@@ -29,14 +29,14 @@ const char *help_text(void) {
            "  --tui-no-net            skip network refresh\n"
            "  --tui-no-disk           skip disk and SMART refresh\n"
            "  --tui-min               CPU and memory only\n"
-           "  --tui-no-thermal        skip thermal, fan, and power refresh\n"
-           "  --tui-no-gpu            skip GPU and SMART refresh\n\n"
+           "  --tui-no-thermal        skip thermal state and power source refresh\n"
+           "  --tui-no-smart          skip SMART refresh (legacy alias: --tui-no-gpu)\n\n"
            "Environment:\n"
            "  NO_COLOR=1              disable color output\n"
            "  TERM=dumb               disable color and use ASCII glyphs\n"
            "  SSH_CONNECTION/SSH_TTY  auto-select ASCII glyphs (override with --unicode)\n"
            "  COLORFGBG               auto-detect light theme when background >= 7\n\n"
-           "Sensor availability varies by platform. Thermal and SMART data are cached.\n";
+           "Sensor availability varies by platform. Power source and SMART data are cached.\n";
 }
 
 int64_t parse_interval_s(const char *raw) {
@@ -65,7 +65,7 @@ CliAction arg_action(const char *arg) {
     if (strcmp(arg, "--tui-no-disk") == 0) return CLI_TUI_NO_DISK;
     if (strcmp(arg, "--tui-min") == 0) return CLI_TUI_MIN;
     if (strcmp(arg, "--tui-no-thermal") == 0) return CLI_TUI_NO_THERMAL;
-    if (strcmp(arg, "--tui-no-gpu") == 0) return CLI_TUI_NO_GPU;
+    if (strcmp(arg, "--tui-no-smart") == 0 || strcmp(arg, "--tui-no-gpu") == 0) return CLI_TUI_NO_SMART;
     if (strcmp(arg, "--diag") == 0) return CLI_DIAG;
     if (strcmp(arg, "--snapshot") == 0) return CLI_SNAPSHOT;
     if (strcmp(arg, "--serial") == 0) return CLI_SERIAL;

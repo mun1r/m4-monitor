@@ -48,7 +48,7 @@ int main(int argc, char **argv) {
             case CLI_TUI_NO_DISK:    mode &= ~(SAMPLE_DISK | SAMPLE_SMART); break;
             case CLI_TUI_MIN:        mode = SAMPLE_MINIMAL; break;
             case CLI_TUI_NO_THERMAL: mode &= ~SAMPLE_THERMAL; break;
-            case CLI_TUI_NO_GPU:     mode &= ~(SAMPLE_GPU | SAMPLE_SMART); break;
+            case CLI_TUI_NO_SMART:     mode &= ~SAMPLE_SMART; break;
             case CLI_DIAG:           diag = true; break;
             case CLI_SNAPSHOT:       snapshot = true; break;
             case CLI_SERIAL:         serial = true; break;
@@ -112,9 +112,9 @@ int main(int argc, char **argv) {
     }
 
     /* One-shot rates need a 1 s interval: prime counters, sleep, sample. */
-    (void)sample_live(mode, true);
+    (void)sample_live(mode);
     probe_wait_ms(1000);
-    Snapshot snap = sample_live(mode, true);
+    Snapshot snap = sample_live(mode);
 
     char *inventory = NULL;
 #ifdef __APPLE__

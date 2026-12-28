@@ -20,9 +20,8 @@ enum {
     SAMPLE_NET     = 1u << 0,
     SAMPLE_DISK    = 1u << 1,
     SAMPLE_THERMAL = 1u << 2,
-    SAMPLE_GPU     = 1u << 3,
     SAMPLE_SMART   = 1u << 4,
-    SAMPLE_ALL     = SAMPLE_NET | SAMPLE_DISK | SAMPLE_THERMAL | SAMPLE_GPU | SAMPLE_SMART
+    SAMPLE_ALL     = SAMPLE_NET | SAMPLE_DISK | SAMPLE_THERMAL | SAMPLE_SMART
 };
 
 typedef ProbeTextKind TextKind;
@@ -88,28 +87,8 @@ typedef struct {
     int64_t root_total;
     int64_t root_used;
     int64_t root_avail;
-    int64_t temp_p;
-    int64_t temp_e;
-    int64_t temp_gpu;
-    int64_t temp_soc;
-    int64_t temp_pmu2;
-    int64_t temp_ssd;
-    int64_t fan_rpm;
-    int64_t fan_max;
-    int64_t power_system;
-    int64_t power_adapter;
     int64_t thermal_state; /* NSProcessInfoThermalState 0..3, -1 n/a */
     int64_t low_power_mode; /* 1 on, 0 off, -1 n/a */
-    int64_t soc_cpu;
-    int64_t soc_gpu;
-    int64_t soc_ane;
-    int64_t soc_dram;
-    int64_t soc_dcs;
-    int64_t soc_package;
-    int64_t gpu_x10;
-    int64_t gpu_renderer_x10;
-    int64_t gpu_tiler_x10;
-    int64_t gpu_mem_in_use;
     char smart_model[65];
     int64_t smart_status_ok;
     int64_t smart_critical_warning;
@@ -127,10 +106,11 @@ typedef struct {
 
 typedef struct {
     char buf[61];
+    int64_t time_ms[60];
     size_t len;
 } History;
 
-void history_push(History *h, char c);
+void history_push(History *h, char c, int64_t now_ms);
 
 #ifdef __APPLE__
 void apple_system(Snapshot *s, SampleMask mask);
@@ -139,7 +119,7 @@ char *apple_inventory(SampleMask mask, bool serial);
 #endif
 
 Snapshot snapshot_empty(void);
-Snapshot sample_live(SampleMask mask, bool force_thermal);
+Snapshot sample_live(SampleMask mask);
 
 const char *core_kind_tag(uint8_t k);
 
@@ -152,7 +132,6 @@ const char *format_percent_x10(int64_t x10, char *buf, size_t cap);
 const char *format_x100(int64_t x100, char *buf, size_t cap);
 const char *format_loadavg(int64_t l1, int64_t l5, int64_t l15, char *buf, size_t cap);
 const char *format_temp_x10(int64_t x10, bool ascii, char *buf, size_t cap);
-const char *format_watts_mw(int64_t mw, char *buf, size_t cap);
 const char *format_thermal_state(int64_t state); /* Nominal/Fair/Serious/Critical or -- */
 const char *format_low_power_mode(int64_t on); /* On/Off or -- */
 const char *format_memory_pressure(int64_t level); /* Normal/Warning/Critical or -- */
@@ -162,7 +141,6 @@ const char *uptime_str(int64_t seconds, char *buf, size_t cap);
 
 char spark_char(int64_t x10);
 char spark_rate_char(int64_t bps);
-char spark_power_char(int64_t mw);
 
 void snapshot_text(const Snapshot *s, StrBuf *out);
 void snapshot_json(const Snapshot *s, StrBuf *out);

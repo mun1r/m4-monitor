@@ -628,3 +628,18 @@ int64_t probe_swap_used_bytes(void) { return -1; }
 int64_t probe_swap_total_bytes(void) { return -1; }
 int64_t probe_process_count(void) { return -1; }
 #endif
+
+#if defined(__APPLE__)
+int64_t probe_memory_pressure_level(void) {
+    int level = 0;
+    size_t len = sizeof(level);
+    if (sysctlbyname("kern.memorystatus_vm_pressure_level",
+                     &level, &len, NULL, 0) != 0 || len != sizeof(level))
+        return -1;
+    return (level == 1 || level == 2 || level == 4) ? level : -1;
+}
+#else
+int64_t probe_thermal_state(void) { return -1; }
+int64_t probe_low_power_mode(void) { return -1; }
+int64_t probe_memory_pressure_level(void) { return -1; }
+#endif

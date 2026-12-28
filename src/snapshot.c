@@ -16,8 +16,6 @@ static void copy_sampler_text(TextKind kind, char dst[65]) {
 }
 
 static inline int64_t valid_pct_x10(int64_t x10) { return (x10 >= 0 && x10 <= 1000) ? x10 : -1; }
-static inline int64_t valid_temp_x10(int64_t x10) { return (x10 >= 100 && x10 <= 1250) ? x10 : -1; }
-static inline int64_t valid_watts_mw(int64_t mw) { return (mw >= 0 && mw <= 500000) ? mw : -1; }
 static inline int64_t valid_smart_pct(int64_t p) { return (p >= 0 && p <= 100) ? p : -1; }
 static inline int64_t valid_nonneg(int64_t v) { return v >= 0 ? v : -1; }
 
@@ -53,12 +51,7 @@ Snapshot snapshot_empty(void) {
     s.wifi_link_bps = -1;
     s.disk_read = s.disk_write = s.disk_sess_read = s.disk_sess_write = -1;
     s.root_total = s.root_used = s.root_avail = -1;
-    s.temp_p = s.temp_e = s.temp_gpu = s.temp_soc = s.temp_pmu2 = s.temp_ssd = -1;
-    s.fan_rpm = s.fan_max = -1;
-    s.power_system = s.power_adapter = -1;
     s.thermal_state = s.low_power_mode = -1;
-    s.soc_cpu = s.soc_gpu = s.soc_ane = s.soc_dram = s.soc_dcs = s.soc_package = -1;
-    s.gpu_x10 = s.gpu_renderer_x10 = s.gpu_tiler_x10 = s.gpu_mem_in_use = -1;
     s.smart_status_ok = s.smart_critical_warning = -1;
     s.smart_percentage_used = s.smart_wear_remaining = -1;
     s.smart_spare = s.smart_spare_threshold = s.smart_media_errors = -1;
@@ -67,7 +60,7 @@ Snapshot snapshot_empty(void) {
     return s;
 }
 
-Snapshot sample_live(SampleMask mask, bool force_thermal) {
+Snapshot sample_live(SampleMask mask) {
     probe_check_wake();
     probe_loadavg_refresh();
     int64_t cpu_x10 = probe_cpu_percent_x10();
@@ -87,11 +80,6 @@ Snapshot sample_live(SampleMask mask, bool force_thermal) {
     if ((mask & SAMPLE_NET) && probe_network_refresh())
         s.radio = probe_wifi_radio();
     if (mask & SAMPLE_DISK) probe_disk_refresh();
-    if (mask & SAMPLE_THERMAL) {
-        if (force_thermal) probe_thermal_refresh_force();
-        else probe_thermal_refresh();
-    }
-    if (mask & SAMPLE_GPU) probe_gpu_refresh();
     if (mask & SAMPLE_SMART) probe_smart_refresh();
 
     s.cpus = probe_logical_cpus();
@@ -145,32 +133,12 @@ Snapshot sample_live(SampleMask mask, bool force_thermal) {
     s.root_total = probe_root_total_bytes();
     s.root_used = probe_root_used_bytes();
     s.root_avail = probe_root_available_bytes();
-    s.temp_p = valid_temp_x10(probe_temp_p_x10());
-    s.temp_e = valid_temp_x10(probe_temp_e_x10());
-    s.temp_gpu = valid_temp_x10(probe_temp_gpu_x10());
-    s.temp_soc = valid_temp_x10(probe_temp_soc_x10());
-    s.temp_pmu2 = valid_temp_x10(probe_temp_pmu2_x10());
-    s.temp_ssd = valid_temp_x10(probe_temp_ssd_x10());
-    s.fan_rpm = probe_fan_rpm();
-    s.fan_max = probe_fan_max_rpm();
-    s.power_system = valid_watts_mw(probe_power_system_mw());
-    s.power_adapter = valid_watts_mw(probe_power_adapter_mw());
     if (mask & SAMPLE_THERMAL) {
         int64_t ts = probe_thermal_state();
         s.thermal_state = (ts >= 0 && ts <= 3) ? ts : -1;
         int64_t lpm = probe_low_power_mode();
         s.low_power_mode = (lpm == 0 || lpm == 1) ? lpm : -1;
     }
-    s.soc_cpu = valid_watts_mw(probe_soc_cpu_mw());
-    s.soc_gpu = valid_watts_mw(probe_soc_gpu_mw());
-    s.soc_ane = valid_watts_mw(probe_soc_ane_mw());
-    s.soc_dram = valid_watts_mw(probe_soc_dram_mw());
-    s.soc_dcs = valid_watts_mw(probe_soc_dcs_mw());
-    s.soc_package = valid_watts_mw(probe_soc_package_mw());
-    s.gpu_x10 = valid_pct_x10(probe_gpu_percent_x10());
-    s.gpu_renderer_x10 = valid_pct_x10(probe_gpu_renderer_x10());
-    s.gpu_tiler_x10 = valid_pct_x10(probe_gpu_tiler_x10());
-    s.gpu_mem_in_use = probe_gpu_mem_in_use_bytes();
     copy_sampler_text(TEXT_SMART_MODEL, s.smart_model);
     s.smart_status_ok = probe_smart_status_ok();
     s.smart_critical_warning = probe_smart_critical_warning();
@@ -188,13 +156,15 @@ Snapshot sample_live(SampleMask mask, bool force_thermal) {
     return s;
 }
 
-void history_push(History *h, char c) {
+void history_push(History *h, char c, int64_t now_ms) {
     if (h->len < 60) {
         h->buf[h->len++] = c;
     } else {
         memmove(h->buf, h->buf + 1, 59);
+        memmove(h->time_ms, h->time_ms + 1, 59 * sizeof(*h->time_ms));
         h->buf[59] = c;
     }
+    h->time_ms[h->len - 1] = now_ms;
     h->buf[h->len] = '\0';
 }
 
@@ -303,18 +273,6 @@ const char *format_temp_x10(int64_t x10, bool ascii, char *buf, size_t cap) {
     sb_putc(&sb, (char)('0' + (x10 % 10)));
     sb_putc(&sb, ' ');
     sb_puts(&sb, ascii ? "C" : "\xc2\xb0" "C");
-    return buf;
-}
-
-const char *format_watts_mw(int64_t mw, char *buf, size_t cap) {
-    if (mw < 0) return fmt_dash(buf, cap);
-    int64_t centi = (mw + 5) / 10;
-    StrBuf sb = fmt_sb(buf, cap);
-    sb_put_u64(&sb, (uint64_t)(centi / 100));
-    sb_putc(&sb, '.');
-    sb_putc(&sb, (char)('0' + ((centi / 10) % 10)));
-    sb_putc(&sb, (char)('0' + (centi % 10)));
-    sb_puts(&sb, " W");
     return buf;
 }
 
@@ -429,18 +387,6 @@ char spark_rate_char(int64_t bps) {
     return '@';
 }
 
-char spark_power_char(int64_t mw) {
-    if (mw < 0) return ' ';
-    if (mw < 2000) return '.';
-    if (mw < 4000) return ':';
-    if (mw < 6000) return '-';
-    if (mw < 9000) return '=';
-    if (mw < 13000) return '+';
-    if (mw < 18000) return '*';
-    if (mw < 25000) return '#';
-    return '@';
-}
-
 /* ---- Text & JSON serialization ---- */
 static void append_json_str(StrBuf *out, const char *s) {
     if (!s || s[0] == '\0') {
@@ -545,11 +491,6 @@ void snapshot_text(const Snapshot *s, StrBuf *out) {
         }
         sb_putc(out, '\n');
     }
-    sb_printf(out, "gpu_percent: %s\n", format_percent_x10(s->gpu_x10, b1, sizeof(b1)));
-    sb_printf(out, "gpu_detail: renderer %s tiler %s memory %s\n",
-        format_percent_x10(s->gpu_renderer_x10, b1, sizeof(b1)),
-        format_percent_x10(s->gpu_tiler_x10, b2, sizeof(b2)),
-        format_bytes(s->gpu_mem_in_use, b3, sizeof(b3)));
     sb_printf(out, "memory_used: %s / %s\n",
         format_bytes(s->mem_used, b1, sizeof(b1)),
         format_bytes(s->total_memory, b2, sizeof(b2)));
@@ -602,28 +543,8 @@ void snapshot_text(const Snapshot *s, StrBuf *out) {
         format_bytes(s->root_used, b1, sizeof(b1)),
         format_bytes(s->root_total, b2, sizeof(b2)),
         format_bytes(s->root_avail, b3, sizeof(b3)));
-    sb_printf(out, "temperature: cpu_p %s cpu_e %s gpu %s soc_die %s pmu2_die %s ssd %s\n",
-        format_temp_x10(s->temp_p, true, b1, sizeof(b1)),
-        format_temp_x10(s->temp_e, true, b2, sizeof(b2)),
-        format_temp_x10(s->temp_gpu, true, b3, sizeof(b3)),
-        format_temp_x10(s->temp_soc, true, b4, sizeof(b4)),
-        format_temp_x10(s->temp_pmu2, true, b5, sizeof(b5)),
-        format_temp_x10(s->temp_ssd, true, b6, sizeof(b6)));
-    if (s->fan_rpm < 0) sb_puts(out, "fan: --\n");
-    else if (s->fan_max > 0) sb_printf(out, "fan: %" PRId64 " / %" PRId64 " RPM\n", s->fan_rpm, s->fan_max);
-    else sb_printf(out, "fan: %" PRId64 " RPM\n", s->fan_rpm);
-    sb_printf(out, "power: system %s adapter %s\n",
-        format_watts_mw(s->power_system, b1, sizeof(b1)),
-        format_watts_mw(s->power_adapter, b2, sizeof(b2)));
     sb_printf(out, "thermal_state: %s\n", format_thermal_state(s->thermal_state));
     sb_printf(out, "low_power_mode: %s\n", format_low_power_mode(s->low_power_mode));
-    sb_printf(out, "soc_power: package %s cpu %s gpu %s ane %s dram %s dcs %s\n",
-        format_watts_mw(s->soc_package, b1, sizeof(b1)),
-        format_watts_mw(s->soc_cpu, b2, sizeof(b2)),
-        format_watts_mw(s->soc_gpu, b3, sizeof(b3)),
-        format_watts_mw(s->soc_ane, b4, sizeof(b4)),
-        format_watts_mw(s->soc_dram, b5, sizeof(b5)),
-        format_watts_mw(s->soc_dcs, b6, sizeof(b6)));
     char b7[48], b8[48];
     sb_printf(out, "smart: status %s model %s wear_remaining %s percentage_used %s spare %s spare_threshold %s media_errors %s written %s read %s temperature %s\n",
         format_smart_status(s->smart_status_ok), s->smart_model[0] ? s->smart_model : "--",
@@ -666,10 +587,7 @@ void snapshot_json(const Snapshot *s, StrBuf *out) {
         sb_json_x10(out, s->core_pcts[i]);
         sb_putc(out, '}');
     }
-    sb_puts(out, "],\"gpu_percent\":"); sb_json_x10(out, s->gpu_x10);
-    sb_puts(out, ",\"gpu_renderer_percent\":"); sb_json_x10(out, s->gpu_renderer_x10);
-    sb_puts(out, ",\"gpu_tiler_percent\":"); sb_json_x10(out, s->gpu_tiler_x10);
-    sb_puts(out, ",\"gpu_memory_in_use_bytes\":"); sb_json_i64(out, s->gpu_mem_in_use);
+    sb_putc(out, ']');
     sb_puts(out, ",\"memory_total_bytes\":"); sb_json_i64(out, s->total_memory);
     sb_puts(out, ",\"memory_used_bytes\":"); sb_json_i64(out, s->mem_used);
     sb_puts(out, ",\"memory_app_bytes\":"); sb_json_i64(out, s->mem_app);
@@ -714,28 +632,12 @@ void snapshot_json(const Snapshot *s, StrBuf *out) {
     sb_puts(out, ",\"root_statvfs_total_bytes\":"); sb_json_i64(out, s->root_total);
     sb_puts(out, ",\"root_statvfs_used_bytes\":"); sb_json_i64(out, s->root_used);
     sb_puts(out, ",\"root_statvfs_available_bytes\":"); sb_json_i64(out, s->root_avail);
-    sb_puts(out, ",\"temperature_c\":{\"cpu_p\":"); sb_json_x10(out, s->temp_p);
-    sb_puts(out, ",\"cpu_e\":"); sb_json_x10(out, s->temp_e);
-    sb_puts(out, ",\"gpu\":"); sb_json_x10(out, s->temp_gpu);
-    sb_puts(out, ",\"soc_die\":"); sb_json_x10(out, s->temp_soc);
-    sb_puts(out, ",\"pmu2_die\":"); sb_json_x10(out, s->temp_pmu2);
-    sb_puts(out, ",\"ssd\":"); sb_json_x10(out, s->temp_ssd);
-    sb_puts(out, "},\"fan_rpm\":"); sb_json_i64(out, s->fan_rpm);
-    sb_puts(out, ",\"fan_max_rpm\":"); sb_json_i64(out, s->fan_max);
-    sb_puts(out, ",\"power_mw\":{\"system\":"); sb_json_i64(out, s->power_system);
-    sb_puts(out, ",\"adapter\":"); sb_json_i64(out, s->power_adapter);
-    sb_puts(out, "},\"thermal_state\":");
+    sb_puts(out, ",\"thermal_state\":");
     if (s->thermal_state >= 0) sb_printf(out, "\"%s\"", format_thermal_state(s->thermal_state));
     else sb_puts(out, "null");
     sb_puts(out, ",\"low_power_mode\":");
     sb_puts(out, s->low_power_mode < 0 ? "null" : (s->low_power_mode == 1 ? "true" : "false"));
-    sb_puts(out, ",\"soc_power_mw\":{\"package\":"); sb_json_i64(out, s->soc_package);
-    sb_puts(out, ",\"cpu\":"); sb_json_i64(out, s->soc_cpu);
-    sb_puts(out, ",\"gpu\":"); sb_json_i64(out, s->soc_gpu);
-    sb_puts(out, ",\"ane\":"); sb_json_i64(out, s->soc_ane);
-    sb_puts(out, ",\"dram\":"); sb_json_i64(out, s->soc_dram);
-    sb_puts(out, ",\"dcs\":"); sb_json_i64(out, s->soc_dcs);
-    sb_puts(out, "},\"smart\":{\"model\":"); append_json_str(out, s->smart_model);
+    sb_puts(out, ",\"smart\":{\"model\":"); append_json_str(out, s->smart_model);
     const char *ok_s = s->smart_status_ok < 0 ? "null" : (s->smart_status_ok == 1 ? "true" : "false");
     sb_printf(out, ",\"status_ok\":%s,\"critical_warning\":", ok_s);
     sb_json_i64(out, s->smart_critical_warning);

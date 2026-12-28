@@ -14,10 +14,8 @@ int probe_sleep_gap_detected(double prev_awake, double cur_awake,
 
 /* Per-domain wake hooks invoked by probe_check_wake(). */
 void probe_cpu_on_wake(void);
-void probe_net_on_wake(void);
+void probe_net_invalidate(void);
 void probe_disk_on_wake(void);
-void probe_gpu_on_wake(void);
-void probe_thermal_on_wake(void);
 
 /* Domain text accessors for probe_copy_text(). */
 const char *probe_net_text(int64_t kind);

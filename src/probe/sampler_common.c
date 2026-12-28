@@ -77,10 +77,8 @@ int probe_sleep_gap_detected(double prev_awake, double cur_awake,
 
 static void handle_wake(void) {
     probe_cpu_on_wake();
-    probe_net_on_wake();
+    probe_net_invalidate();
     probe_disk_on_wake();
-    probe_gpu_on_wake();
-    probe_thermal_on_wake();
 }
 
 int64_t probe_check_wake(void) {
