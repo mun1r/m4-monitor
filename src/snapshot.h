@@ -20,8 +20,9 @@ enum {
     SAMPLE_NET     = 1u << 0,
     SAMPLE_DISK    = 1u << 1,
     SAMPLE_THERMAL = 1u << 2,
+    SAMPLE_GPU     = 1u << 3,
     SAMPLE_SMART   = 1u << 4,
-    SAMPLE_ALL     = SAMPLE_NET | SAMPLE_DISK | SAMPLE_THERMAL | SAMPLE_SMART
+    SAMPLE_ALL     = SAMPLE_NET | SAMPLE_DISK | SAMPLE_THERMAL | SAMPLE_GPU | SAMPLE_SMART
 };
 
 typedef ProbeTextKind TextKind;
@@ -87,6 +88,8 @@ typedef struct {
     int64_t root_total;
     int64_t root_used;
     int64_t root_avail;
+    GpuUsage gpu;
+    FanReading fan;
     int64_t thermal_state; /* NSProcessInfoThermalState 0..3, -1 n/a */
     int64_t low_power_mode; /* 1 on, 0 off, -1 n/a */
     char smart_model[65];

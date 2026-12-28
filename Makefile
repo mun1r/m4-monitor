@@ -47,6 +47,8 @@ LIB_SRCS := $(APPLE_SRC) \
 	src/probe/counter.c \
 	src/probe/sampler_common.c \
 	src/probe/sampler_cpu_mem.c \
+	src/probe/sampler_gpu.c \
+	src/probe/sampler_fan.c \
 	src/probe/sampler_net.c \
 	src/probe/sampler_disk.c \
 	src/probe/term.c \

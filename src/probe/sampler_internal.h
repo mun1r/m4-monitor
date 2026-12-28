@@ -13,6 +13,8 @@ int probe_sleep_gap_detected(double prev_awake, double cur_awake,
                              double prev_cont, double cur_cont);
 
 /* Per-domain wake hooks invoked by probe_check_wake(). */
+void probe_gpu_on_wake(void);
+void probe_fan_on_wake(void);
 void probe_cpu_on_wake(void);
 void probe_net_invalidate(void);
 void probe_disk_on_wake(void);

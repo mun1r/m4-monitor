@@ -201,7 +201,7 @@ static void test_render_frame_smoke(void) {
     assert(contains(sb.data, "Life "));
     assert(contains(sb.data, "wear "));
     assert(!contains(sb.data, "used --"));
-    assert(!contains(sb.data, "GPU"));
+    assert(contains(sb.data, "GPU"));
     assert(contains(sb.data, "Thermal "));
     assert(contains(sb.data, "compact"));
     assert(contains(sb.data, "refresh 2s"));
@@ -405,7 +405,7 @@ static void test_high_load_no_dangling_and_fit(void) {
     sb_init(&sb, fbuf, sizeof(fbuf));
     render_frame(&s, 120, 30, &sb);
     strip_ansi(sb.data, plain, sizeof(plain));
-    assert(!contains(plain, "Fan "));
+    assert(contains(plain, "Fan "));
     assert(contains(plain, "comp 2.6 GiB"));
 
     s.compact = false;
@@ -415,6 +415,8 @@ static void test_high_load_no_dangling_and_fit(void) {
     assert(contains(plain, "wear 0%"));
     assert(!contains(plain, "used 0%"));
 
+    s.snap.gpu = (GpuUsage){950, 880, 721};
+    s.snap.fan = (FanReading){1010, 4900};
     s.snap.processes = 812;
     s.snap.memory_pressure = 2;
     s.snap.swap_used = 1073741824LL;
@@ -426,6 +428,8 @@ static void test_high_load_no_dangling_and_fit(void) {
     render_frame(&s, 120, 30, &sb);
     strip_ansi(sb.data, plain, sizeof(plain));
     assert(!contains(plain, "SoC"));
+    assert(contains(plain, "Renderer") && contains(plain, "Tiler"));
+    assert(contains(plain, "Fan 1010 / 4900 RPM"));
     assert(contains(plain, "812 processes"));
     assert(contains(plain, "pressure Warning"));
     assert(contains(plain, "swap 1.0 GiB"));
@@ -446,6 +450,11 @@ static void test_high_load_no_dangling_and_fit(void) {
 
     /* Narrow compact: no mid-word footer chop, no trailing space, atomic P:/E: */
     s.compact = true;
+    sb_init(&sb, fbuf, sizeof(fbuf));
+    render_frame(&s, 80, 14, &sb);
+    strip_ansi(sb.data, plain, sizeof(plain));
+    assert(contains(plain, "R:88.0% T:72.1%"));
+    assert(contains(plain, "Fan 1010 / 4900 RPM"));
     sb_init(&sb, fbuf, sizeof(fbuf));
     render_frame(&s, 40, 12, &sb);
     strip_ansi(sb.data, plain, sizeof(plain));
@@ -480,15 +489,17 @@ static void test_json_nulls_and_version(void) {
     assert(contains(sb.data, "\"memory_total_bytes\":null"));
     assert(contains(sb.data, "\"thermal_state\":null"));
     assert(contains(sb.data, "\"low_power_mode\":null"));
-    assert(!contains(sb.data, "gpu_"));
+    assert(contains(sb.data, "\"gpu_percent\":null"));
     assert(!contains(sb.data, "power_mw"));
-    assert(!contains(sb.data, "fan_rpm"));
+    assert(contains(sb.data, "\"fan_rpm\":null"));
     assert(contains(sb.data, "\"memory_pressure\":null"));
     assert(contains(sb.data, "\"memory_pressure_level\":null"));
     assert(contains(sb.data, "\"processes\":null"));
     assert(contains(sb.data, "\"swap_used_bytes\":null"));
     assert(contains(sb.data, "\"swap_total_bytes\":null"));
     assert(contains(sb.data, "\"link_speed_bps\":null"));
+    s.gpu = (GpuUsage){-1, 318, 0};
+    s.fan = (FanReading){0, 4900};
     s.thermal_state = 1; s.low_power_mode = 1; s.memory_pressure = 4;
     s.processes = 812; s.swap_used = 1073741824LL; s.swap_total = 2147483648LL;
     snprintf(s.eth_name, sizeof(s.eth_name), "en0");
@@ -497,6 +508,10 @@ static void test_json_nulls_and_version(void) {
     sb_init(&sb, buf, sizeof(buf));
     snapshot_json(&s, &sb);
     assert(contains(sb.data, "\"thermal_state\":\"Fair\""));
+    assert(contains(sb.data, "\"gpu_renderer_percent\":31.8"));
+    assert(contains(sb.data, "\"gpu_tiler_percent\":0.0"));
+    assert(contains(sb.data, "\"fan_rpm\":0,\"fan_max_rpm\":4900"));
+    assert(!contains(sb.data, "gpu_memory_in_use_bytes"));
     assert(contains(sb.data, "\"low_power_mode\":true"));
     assert(contains(sb.data, "\"memory_pressure\":\"Critical\""));
     assert(contains(sb.data, "\"memory_pressure_level\":4"));
@@ -625,7 +640,7 @@ static void test_frame_diff_and_height_fit(void) {
 
 static void test_live_contracts(void) {
     assert(arg_action("--tui-no-smart") == CLI_TUI_NO_SMART);
-    assert(arg_action("--tui-no-gpu") == CLI_TUI_NO_SMART);
+    assert(arg_action("--tui-no-gpu") == CLI_TUI_NO_GPU);
     probe_net_invalidate();
     assert(probe_net_down_bps() == -1 && probe_net_up_bps() == -1);
     assert(probe_wifi_down_bps() == -1 && probe_eth_up_bps() == -1);

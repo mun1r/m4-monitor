@@ -7,6 +7,11 @@
 
 enum { POWER_SOURCE_MIN_SECONDS = 6, SMART_MIN_SECONDS = 60 };
 
+typedef struct { int64_t total, renderer, tiler; } GpuUsage; /* tenths of a percent */
+typedef struct { int64_t rpm, max; } FanReading;
+GpuUsage probe_gpu(void);
+FanReading probe_fan(void);
+
 typedef enum {
     PROBE_CORE_UNKNOWN = 0,
     PROBE_CORE_E = 1,

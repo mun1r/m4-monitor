@@ -1,6 +1,6 @@
 # m4-monitor
 
-Terminal system monitor for Apple Silicon and Linux. Track CPU, memory, disk, network, thermal state and power source where supported.
+Terminal system monitor for Apple Silicon and Linux. Track CPU, GPU, fan speed, memory, disk, network, thermal state and power source where supported.
 
 With a C11 compiler and Make, run from the repository root:
 

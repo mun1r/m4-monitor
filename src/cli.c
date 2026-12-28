@@ -29,8 +29,9 @@ const char *help_text(void) {
            "  --tui-no-net            skip network refresh\n"
            "  --tui-no-disk           skip disk and SMART refresh\n"
            "  --tui-min               CPU and memory only\n"
-           "  --tui-no-thermal        skip thermal state and power source refresh\n"
-           "  --tui-no-smart          skip SMART refresh (legacy alias: --tui-no-gpu)\n\n"
+           "  --tui-no-thermal        skip fan, thermal state and power source refresh\n"
+           "  --tui-no-smart          skip SMART refresh\n"
+           "  --tui-no-gpu            skip GPU refresh\n\n"
            "Environment:\n"
            "  NO_COLOR=1              disable color output\n"
            "  TERM=dumb               disable color and use ASCII glyphs\n"
@@ -65,7 +66,8 @@ CliAction arg_action(const char *arg) {
     if (strcmp(arg, "--tui-no-disk") == 0) return CLI_TUI_NO_DISK;
     if (strcmp(arg, "--tui-min") == 0) return CLI_TUI_MIN;
     if (strcmp(arg, "--tui-no-thermal") == 0) return CLI_TUI_NO_THERMAL;
-    if (strcmp(arg, "--tui-no-smart") == 0 || strcmp(arg, "--tui-no-gpu") == 0) return CLI_TUI_NO_SMART;
+    if (strcmp(arg, "--tui-no-gpu") == 0) return CLI_TUI_NO_GPU;
+    if (strcmp(arg, "--tui-no-smart") == 0) return CLI_TUI_NO_SMART;
     if (strcmp(arg, "--diag") == 0) return CLI_DIAG;
     if (strcmp(arg, "--snapshot") == 0) return CLI_SNAPSHOT;
     if (strcmp(arg, "--serial") == 0) return CLI_SERIAL;

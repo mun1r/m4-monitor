@@ -23,6 +23,7 @@ enum {
     INK_NET_UP,
     INK_DISK,
     INK_THERM,
+    INK_GPU,
     INK_POWER,
     INK_AMBER,
     INK_RED,
@@ -55,6 +56,7 @@ static const InkEntry g_palette[INK_COUNT] = {
     [INK_NET_UP] = INK_DEF(115, 218, 202,   15, 118, 110),
     [INK_DISK]   = INK_DEF( 42, 195, 222,   14, 116, 144),
     [INK_THERM]  = INK_DEF(255, 158, 100,  194,  65,  12),
+    [INK_GPU]    = INK_DEF(244, 143, 177, 190, 24, 93),
     [INK_POWER]  = INK_DEF(212, 160,  23,  146,  64,  14),
     [INK_AMBER]  = INK_DEF(224, 175, 104,  180,  83,   9),
     [INK_RED]    = INK_DEF(247, 118, 142,  190,  18,  60),
@@ -535,6 +537,15 @@ static void build_cpu(Panel *p, const TuiState *s, bool detailed, bool tall, boo
     if (detailed) panel_add_spark_line(p, s, &s->history, INK_CPU, inner_w, "");
 }
 
+static void build_gpu(Panel *p, const TuiState *s, bool detailed, int64_t width) {
+    const GpuUsage *gpu = &s->snap.gpu;
+    panel_init(p, "GPU", "", INK_GPU);
+    bool detail = gpu->renderer >= 0 || gpu->tiler >= 0;
+    add_usage(p, s, width, detailed, gpu->total, detail ? "Renderer " : NULL,
+              gpu->renderer, "Tiler ", gpu->tiler);
+    if (detailed) panel_add_spark_line(p, s, &s->gpu_history, INK_GPU, width, "");
+}
+
 static void build_memory(Panel *p, const TuiState *s, bool detailed, int64_t inner_w) {
     panel_init(p, "Memory", "", INK_MEM);
     if (s->snap.memory_pressure >= 0)
@@ -771,6 +782,16 @@ static void build_disk(Panel *p, const TuiState *s, bool detailed, int64_t inner
     }
 }
 
+static void append_fan(Line *line, const TuiState *s, const char *label) {
+    FanReading fan = s->snap.fan;
+    char value[48];
+    if (fan.rpm < 0) snprintf(value, sizeof(value), "--");
+    else if (fan.max > 0)
+        snprintf(value, sizeof(value), "%" PRId64 " / %" PRId64 " RPM", fan.rpm, fan.max);
+    else snprintf(value, sizeof(value), "%" PRId64 " RPM", fan.rpm);
+    line_append_kv(line, s, label, value, false, 0, false);
+}
+
 static void append_source(Line *line, const TuiState *s) {
     const Snapshot *v = &s->snap;
     line_append_kv(line, s, "Source ", v->power_source[0] ? v->power_source : "--", false, 0, false);
@@ -790,10 +811,12 @@ static void build_power(Panel *p, const TuiState *s, int64_t width) {
         line_append_kv(line, s, "Thermal ", format_thermal_state(s->snap.thermal_state), false, 0, false);
         line_append_kv(line, s, "  low power ", format_low_power_mode(s->snap.low_power_mode), false, 0, false);
     }
+    line = panel_add_line(p, width);
+    if (line) append_fan(line, s, "Fan ");
 }
 
 /* Columns borrow panel lines for one frame. NULL represents a blank row. */
-static Panel g_panels[5];
+static Panel g_panels[6];
 typedef struct {
     const Line *rows[COL_MAX_ROWS];
     size_t count;
@@ -980,7 +1003,7 @@ static void render_compact_frame(const TuiState *s, int64_t width, int64_t heigh
     uptime_str(s->snap.uptime, up, sizeof(up));
 
     sb_puts(frame, "\x1b[?2026h\x1b[H");
-    int64_t card_rows = (rules ? 9 : 7) + 2 + (s->diag ? 1 : 0);
+    int64_t card_rows = (rules ? 10 : 8) + 2 + (s->diag ? 1 : 0);
     int64_t top_pad = (height > card_rows) ? (height - card_rows) / 2 : 0;
     for (int64_t t = 0; t < top_pad; t++) sb_puts(frame, "\x1b[0m\x1b[K\r\n");
 
@@ -1015,6 +1038,19 @@ static void render_compact_frame(const TuiState *s, int64_t width, int64_t heigh
         } else {
             snprintf(tmp, sizeof(tmp), "%s(%" PRId64 " CPUs)", inner_w >= 96 ? "    " : "  ", s->snap.cpus);
             if (line_can_fit(r_cpu, utf8_cols(tmp))) line_dim(r_cpu, s, tmp);
+        }
+    }
+    Line *gpu = panel_add_line(card, inner_w);
+    if (gpu) {
+        const GpuUsage *v = &s->snap.gpu;
+        line_acc(gpu, s, INK_GPU, true, "GPU     ");
+        if (inner_w >= 26) line_bar(gpu, s, v->total, INK_GPU, bar_w);
+        snprintf(tmp, sizeof(tmp), " %s", pad_left(format_percent_x10(v->total, b1, sizeof(b1)), 5, b2, sizeof(b2)));
+        line_pri(gpu, s, tmp);
+        if (v->renderer >= 0 || v->tiler >= 0) {
+            snprintf(tmp, sizeof(tmp), "  R:%s T:%s", format_percent_x10(v->renderer, b1, sizeof(b1)),
+                     format_percent_x10(v->tiler, b2, sizeof(b2)));
+            if (line_can_fit(gpu, utf8_cols(tmp))) line_val(gpu, s, tmp);
         }
     }
     /* Memory */
@@ -1123,6 +1159,7 @@ static void render_compact_frame(const TuiState *s, int64_t width, int64_t heigh
     if (power) {
         line_acc(power, s, INK_POWER, true, "Power   ");
         append_source(power, s);
+        append_fan(power, s, "  Fan ");
     }
     /* SMART */
     Line *r_smt = panel_add_line(card, inner_w);
@@ -1215,20 +1252,21 @@ void render_frame(TuiState *s, int64_t width, int64_t height, StrBuf *frame) {
 
     bool expanded = wide && detailed && s->snap.core_count <= 10;
     build_cpu(&g_panels[0], s, detailed, tall, expanded, inner_w);
-    build_memory(&g_panels[1], s, detailed, inner_w);
-    build_power(&g_panels[2], s, inner_w);
+    build_memory(&g_panels[2], s, detailed, inner_w);
+    build_gpu(&g_panels[1], s, detailed, inner_w);
     build_network(&g_panels[3], s, detailed, inner_w);
     build_disk(&g_panels[4], s, detailed, inner_w);
+    build_power(&g_panels[5], s, inner_w);
 
     if (wide && detailed) {
         /* Each column has one heading per panel and a gap between panels. */
-        int64_t left_room = body_budget - 5, right_room = body_budget - 3;
+        int64_t left_room = body_budget - 5, right_room = body_budget - 5;
         for (int i = 0; i < 3; i++) left_room -= (int64_t)g_panels[i].count;
-        for (int i = 3; i < 5; i++) right_room -= (int64_t)g_panels[i].count;
-        add_details(&g_panels[1], &g_panels[3], s, inner_w, left_room, right_room);
+        for (int i = 3; i < 6; i++) right_room -= (int64_t)g_panels[i].count;
+        add_details(&g_panels[2], &g_panels[3], s, inner_w, left_room, right_room);
     }
     Column left = {0}, right = {0};
-    for (int i = 0; i < 5; i++)
+    for (int i = 0; i < 6; i++)
         add_panel(wide && i >= 3 ? &right : &left, &g_panels[i], s, inner_w, wide || detailed);
 
     size_t rows = left.count > right.count ? left.count : right.count;
@@ -1278,6 +1316,7 @@ static void refresh_tui_state(TuiState *s) {
     }
     int64_t now = probe_now_ms();
     history_push(&s->history, spark_char(s->snap.cpu_x10), now);
+    history_push(&s->gpu_history, spark_char(s->snap.gpu.total), now);
     history_push(&s->net_history, spark_rate_char(s->snap.net_down), now);
 }
 

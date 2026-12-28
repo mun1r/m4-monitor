@@ -24,15 +24,17 @@ Use `--theme light` or `--theme dark` to override automatic detection. SSH sessi
 
 ## Interpret the readings
 
-- **Full view.** When supported and space permits, the existing panels also show process count, memory pressure, swap usage, link speeds, thermal state and Low Power Mode. Use `--snapshot` or `--json` for the full readings. Compact mode centers seven rows, including a dedicated SMART row. At 96 content columns it also shows memory and storage percentages.
+- **Full view.** When supported and space permits, the existing panels also show process count, memory pressure, swap usage, link speeds, thermal state and Low Power Mode. Use `--snapshot` or `--json` for the full readings. Compact mode centers eight rows, including a dedicated SMART row. At 96 content columns it also shows memory and storage percentages.
 - **Network units.** Ethernet link speed and Wi-Fi transmit rate are in bits per second (`link_speed_bps` in JSON). Traffic rates use bytes per second. The link rate does not measure actual throughput.
 - **Sources.** NSProcessInfo supplies thermal state and Low Power Mode. IOPowerSources reports the source and adapter rating. The only temperature is the NVMe SMART composite reading. RAM bar alerts follow kernel pressure levels. CPU color stays constant.
+- **GPU and fan.** On macOS the first IOAccelerator with usable PerformanceStatistics supplies device, renderer and tiler percentages independently. AppleSMC supplies the fastest readable fan (`F<i>Ac`) and its own maximum (`F<i>Mx`) every six seconds or later. Zero RPM is valid. These driver keys are undocumented and may vary by device.
+- **Excluded readings.** The driver’s “In use system memory” has no verified equivalence to total GPU memory. [Metal resource allocation](https://developer.apple.com/documentation/metal/mtldevice/currentallocatedsize) is a different measure. [Stats sensor definitions](https://github.com/exelban/stats/blob/master/Modules/Sensors/values.swift) identify PSTR as system total, PDTR as DC input and PD0R as DC rail power. Their measurement boundaries on the M4 remain unverified. The monitor omits those watts and shows adapter rating separately.
 - **Timing.** Refresh defaults to 2 seconds (1–10 seconds). Power source and SMART use minimum intervals of 6 and 60 seconds respectively. Chart labels show elapsed time between the first and last visible samples, rounded to seconds. A single sample has no span.
-- **Output change.** Removed undocumented GPU counters, sensor temperatures, fan RPM and instantaneous wattage from all modes. JSON clients should drop top-level `gpu_*`, `temperature_c`, `fan_rpm`, `fan_max_rpm`, `power_mw` and `soc_power_mw`. Supported fields with unavailable readings generally show `--` or JSON `null`.
+- **Output change.** JSON clients should drop top-level `gpu_memory_in_use_bytes`, `temperature_c`, `power_mw` and `soc_power_mw`. Supported fields with unavailable readings generally show `--` or JSON `null`.
 - **Memory and disk.** On macOS, used memory includes app, wired and compressed memory. Used storage equals total minus available space and includes APFS purgeable space, so it can differ from Finder.
 - **Units.** RAM, storage, network, and disk I/O use binary units (`KiB`/`MiB`/`GiB`, base 1024); NVMe SMART lifetime read/written uses SI decimal `TB` (`512,000 B` data units / `1e12`), matching vendor TBW ratings and `smartctl`.
 - **Network and disk rates.** Rates need two readings. Long sampling gaps and sleep can reset the baseline. Network totals can be unavailable when an interface cannot be identified.
-- **Diagnostics.** Use `--diag` to inspect sampler timings. Combine isolation flags to narrow down a slow sampler. Use `--tui-no-smart` to skip SMART alone. The legacy flag `--tui-no-gpu` remains an alias. See `--help` for all flags.
+- **Diagnostics.** Use `--diag` to inspect sampler timings. Combine isolation flags to narrow down a slow sampler. Use `--tui-no-smart` to skip SMART alone. Use `--tui-no-gpu` to skip GPU alone and `--tui-no-thermal` to skip fan and power-state sampling. See `--help` for all flags.
 
 ## Additional macOS readings
 

@@ -48,7 +48,8 @@ int main(int argc, char **argv) {
             case CLI_TUI_NO_DISK:    mode &= ~(SAMPLE_DISK | SAMPLE_SMART); break;
             case CLI_TUI_MIN:        mode = SAMPLE_MINIMAL; break;
             case CLI_TUI_NO_THERMAL: mode &= ~SAMPLE_THERMAL; break;
-            case CLI_TUI_NO_SMART:     mode &= ~SAMPLE_SMART; break;
+            case CLI_TUI_NO_GPU:     mode &= ~SAMPLE_GPU; break;
+            case CLI_TUI_NO_SMART:   mode &= ~SAMPLE_SMART; break;
             case CLI_DIAG:           diag = true; break;
             case CLI_SNAPSHOT:       snapshot = true; break;
             case CLI_SERIAL:         serial = true; break;

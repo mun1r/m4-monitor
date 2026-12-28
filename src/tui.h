@@ -18,6 +18,7 @@ typedef enum {
 typedef struct {
     Snapshot snap;
     History history;
+    History gpu_history;
     History net_history;
     uint64_t ticks;
     SampleMask mode;

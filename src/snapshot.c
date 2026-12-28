@@ -51,6 +51,8 @@ Snapshot snapshot_empty(void) {
     s.wifi_link_bps = -1;
     s.disk_read = s.disk_write = s.disk_sess_read = s.disk_sess_write = -1;
     s.root_total = s.root_used = s.root_avail = -1;
+    s.gpu = (GpuUsage){-1, -1, -1};
+    s.fan = (FanReading){-1, -1};
     s.thermal_state = s.low_power_mode = -1;
     s.smart_status_ok = s.smart_critical_warning = -1;
     s.smart_percentage_used = s.smart_wear_remaining = -1;
@@ -133,7 +135,9 @@ Snapshot sample_live(SampleMask mask) {
     s.root_total = probe_root_total_bytes();
     s.root_used = probe_root_used_bytes();
     s.root_avail = probe_root_available_bytes();
+    if (mask & SAMPLE_GPU) s.gpu = probe_gpu();
     if (mask & SAMPLE_THERMAL) {
+        s.fan = probe_fan();
         int64_t ts = probe_thermal_state();
         s.thermal_state = (ts >= 0 && ts <= 3) ? ts : -1;
         int64_t lpm = probe_low_power_mode();
@@ -491,6 +495,10 @@ void snapshot_text(const Snapshot *s, StrBuf *out) {
         }
         sb_putc(out, '\n');
     }
+    sb_printf(out, "gpu_percent: %s\ngpu_detail: renderer %s tiler %s\n",
+        format_percent_x10(s->gpu.total, b1, sizeof(b1)),
+        format_percent_x10(s->gpu.renderer, b2, sizeof(b2)),
+        format_percent_x10(s->gpu.tiler, b3, sizeof(b3)));
     sb_printf(out, "memory_used: %s / %s\n",
         format_bytes(s->mem_used, b1, sizeof(b1)),
         format_bytes(s->total_memory, b2, sizeof(b2)));
@@ -543,6 +551,12 @@ void snapshot_text(const Snapshot *s, StrBuf *out) {
         format_bytes(s->root_used, b1, sizeof(b1)),
         format_bytes(s->root_total, b2, sizeof(b2)),
         format_bytes(s->root_avail, b3, sizeof(b3)));
+    if (s->fan.rpm < 0) sb_puts(out, "fan: --\n");
+    else {
+        sb_printf(out, "fan: %" PRId64, s->fan.rpm);
+        if (s->fan.max > 0) sb_printf(out, " / %" PRId64, s->fan.max);
+        sb_puts(out, " RPM\n");
+    }
     sb_printf(out, "thermal_state: %s\n", format_thermal_state(s->thermal_state));
     sb_printf(out, "low_power_mode: %s\n", format_low_power_mode(s->low_power_mode));
     char b7[48], b8[48];
@@ -632,6 +646,11 @@ void snapshot_json(const Snapshot *s, StrBuf *out) {
     sb_puts(out, ",\"root_statvfs_total_bytes\":"); sb_json_i64(out, s->root_total);
     sb_puts(out, ",\"root_statvfs_used_bytes\":"); sb_json_i64(out, s->root_used);
     sb_puts(out, ",\"root_statvfs_available_bytes\":"); sb_json_i64(out, s->root_avail);
+    sb_puts(out, ",\"gpu_percent\":"); sb_json_x10(out, s->gpu.total);
+    sb_puts(out, ",\"gpu_renderer_percent\":"); sb_json_x10(out, s->gpu.renderer);
+    sb_puts(out, ",\"gpu_tiler_percent\":"); sb_json_x10(out, s->gpu.tiler);
+    sb_puts(out, ",\"fan_rpm\":"); sb_json_i64(out, s->fan.rpm);
+    sb_puts(out, ",\"fan_max_rpm\":"); sb_json_i64(out, s->fan.max);
     sb_puts(out, ",\"thermal_state\":");
     if (s->thermal_state >= 0) sb_printf(out, "\"%s\"", format_thermal_state(s->thermal_state));
     else sb_puts(out, "null");
