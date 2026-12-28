@@ -399,7 +399,12 @@ static void sb_json_x100(StrBuf *out, int64_t v) {
     sb_putc(out, (char)('0' + (v % 10)));
 }
 
-static const char *fmt_opt_pct(int64_t v, char *buf, size_t cap) {
+const char *format_smart_status(int64_t status) {
+    if (status < 0) return "--";
+    return status == 1 ? "OK" : "WARNING";
+}
+
+const char *format_whole_percent(int64_t v, char *buf, size_t cap) {
     if (v < 0) return fmt_dash(buf, cap);
     StrBuf sb = fmt_sb(buf, cap);
     sb_put_u64(&sb, (uint64_t)v);
@@ -407,7 +412,7 @@ static const char *fmt_opt_pct(int64_t v, char *buf, size_t cap) {
     return buf;
 }
 
-static const char *fmt_opt_i64(int64_t v, char *buf, size_t cap) {
+const char *format_count(int64_t v, char *buf, size_t cap) {
     if (v < 0) return fmt_dash(buf, cap);
     StrBuf sb = fmt_sb(buf, cap);
     sb_put_u64(&sb, (uint64_t)v);
@@ -503,15 +508,14 @@ void snapshot_text(const Snapshot *s, StrBuf *out) {
         format_watts_mw(s->soc_ane, b4, sizeof(b4)),
         format_watts_mw(s->soc_dram, b5, sizeof(b5)),
         format_watts_mw(s->soc_dcs, b6, sizeof(b6)));
-    const char *smart_st = s->smart_status_ok < 0 ? "--" : (s->smart_status_ok == 1 ? "OK" : "WARNING");
     char b7[48], b8[48];
     sb_printf(out, "smart: status %s model %s wear_remaining %s percentage_used %s spare %s spare_threshold %s media_errors %s written %s read %s temperature %s\n",
-        smart_st, s->smart_model[0] ? s->smart_model : "--",
-        fmt_opt_pct(s->smart_wear_remaining, b1, sizeof(b1)),
-        fmt_opt_pct(s->smart_percentage_used, b2, sizeof(b2)),
-        fmt_opt_pct(s->smart_spare, b3, sizeof(b3)),
-        fmt_opt_pct(s->smart_spare_threshold, b4, sizeof(b4)),
-        fmt_opt_i64(s->smart_media_errors, b5, sizeof(b5)),
+        format_smart_status(s->smart_status_ok), s->smart_model[0] ? s->smart_model : "--",
+        format_whole_percent(s->smart_wear_remaining, b1, sizeof(b1)),
+        format_whole_percent(s->smart_percentage_used, b2, sizeof(b2)),
+        format_whole_percent(s->smart_spare, b3, sizeof(b3)),
+        format_whole_percent(s->smart_spare_threshold, b4, sizeof(b4)),
+        format_count(s->smart_media_errors, b5, sizeof(b5)),
         format_tb_x100(s->smart_written_tb_x100, b6, sizeof(b6)),
         format_tb_x100(s->smart_read_tb_x100, b7, sizeof(b7)),
         format_temp_x10(s->smart_temp_c_x10, true, b8, sizeof(b8)));

@@ -126,6 +126,9 @@ const char *core_kind_tag(uint8_t k);
 
 const char *format_bytes(int64_t n, char *buf, size_t cap);
 const char *format_rate(int64_t bps, char *buf, size_t cap);
+const char *format_smart_status(int64_t status);
+const char *format_whole_percent(int64_t v, char *buf, size_t cap);
+const char *format_count(int64_t v, char *buf, size_t cap);
 const char *format_percent_x10(int64_t x10, char *buf, size_t cap);
 const char *format_x100(int64_t x100, char *buf, size_t cap);
 const char *format_loadavg(int64_t l1, int64_t l5, int64_t l15, char *buf, size_t cap);

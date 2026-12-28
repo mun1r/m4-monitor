@@ -5,6 +5,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#define M4_MONITOR_VERSION "1.0.2"
+
 typedef enum {
     CLI_UNKNOWN = 0,
     CLI_TUI_FULL,

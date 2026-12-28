@@ -5,6 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+enum { THERMAL_MIN_SECONDS = 6, SMART_MIN_SECONDS = 60 };
+
 typedef enum {
     PROBE_CORE_UNKNOWN = 0,
     PROBE_CORE_E = 1,
