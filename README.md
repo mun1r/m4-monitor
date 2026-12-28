@@ -8,11 +8,11 @@ No `sudo` required.
 
 - **CPU**: total utilization, P-core / E-core cluster averages, load average (`1m 5m 15m`), and per-core usage mapped authoritatively from `IODeviceTree:/cpus` (`logical-cpu-id` + `cluster-type`) + `PROCESSOR_BASIC_INFO`
 - **GPU**: `IOAccelerator` device utilization, `Renderer %` / `Tiler %`, and `In use system memory`
-- **Memory**: Activity Monitor formula (`App + Wired + Compressed`) plus `Cached` and `Free`
+- **Memory**: Activity Monitor formula (`App + Wired + Compressed`) plus `Cached Files`, `Free`, and **Memory Pressure** (`kern.memorystatus_vm_pressure_level`: Normal/Warning/Critical)
 - **Network**: 64-bit `NET_RT_IFLIST2`, simultaneous Ethernet + Wi-Fi interface/IPv4/rate/session tracking
 - **Disk & SMART**: physical `IOBlockStorageDriver` live read/write + session totals, root `statvfs` capacity & free space, internal NVMe SMART health/wear/TBW/temperature
-- **Power**: AppleSMC System (`PSTR`) & Adapter (`PDTR`/`PD0R`) only
-- **TUI shows verified metrics only**: temperatures/fan and the AppleCLPC SoC breakdown are not displayed (source identity not proven); they remain in `--snapshot`/`--json` raw data
+- **Power**: AppleSMC System (`PSTR`) & Adapter (`PDTR`/`PD0R`), plus Apple-standard **Thermal State** (`NSProcessInfo.thermalState`: Nominal/Fair/Serious/Critical) and **Low Power Mode** (`NSProcessInfo.isLowPowerModeEnabled`)
+- **TUI shows verified metrics only**: raw temperatures/fan and the AppleCLPC SoC breakdown are not displayed (source identity not proven); they remain in `--snapshot`/`--json` raw data. Thermal State, Low Power Mode, and Memory Pressure are Apple-defined states, shown with Apple labels
 - **Zero-allocation ANSI TUI**: Tokyo Night palette, neutral rounded borders, sub-cell eighth-block bars (`▏..█`), right-aligned sparklines with baseline, responsive 2-column / 1-column / compact card (`--compact` / `-c`, or auto-compact below 19 rows, below 56 columns, or one-column below 21 rows; `c` overrides explicitly) / tall layouts, synchronized frame output (`\x1b[?2026h`) for zero flicker, live shortcuts (`c` compact/full, `Space`/`p` pause/resume, `+`/`-` adjust interval 1–10s, `q`/`Q`/`Ctrl-C` clean exit with terminal restore), `NO_COLOR` & `TERM=dumb`/SSH ASCII fallback
 - **CLI**: `--snapshot` (plain text) and `--json` (escaped JSON, `null` for unavailable metrics)
 

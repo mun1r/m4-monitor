@@ -41,6 +41,7 @@ Snapshot snapshot_empty(void) {
         s.core_slots[i] = (int64_t)i;
     }
     s.mem_used = s.mem_app = s.mem_wired = s.mem_compressed = s.mem_cache = s.mem_free = -1;
+    s.memory_pressure = -1;
     s.net_down = s.net_up = s.net_sess_down = s.net_sess_up = -1;
     s.eth_down = s.eth_up = s.eth_sess_down = s.eth_sess_up = -1;
     s.wifi_down = s.wifi_up = s.wifi_sess_down = s.wifi_sess_up = -1;
@@ -49,6 +50,7 @@ Snapshot snapshot_empty(void) {
     s.temp_p = s.temp_e = s.temp_gpu = s.temp_soc = s.temp_pmu2 = s.temp_ssd = -1;
     s.fan_rpm = s.fan_max = -1;
     s.power_system = s.power_adapter = -1;
+    s.thermal_state = s.low_power_mode = -1;
     s.soc_cpu = s.soc_gpu = s.soc_ane = s.soc_dram = s.soc_dcs = s.soc_package = -1;
     s.gpu_x10 = s.gpu_renderer_x10 = s.gpu_tiler_x10 = s.gpu_mem_in_use = -1;
     s.smart_status_ok = s.smart_critical_warning = -1;
@@ -98,6 +100,10 @@ Snapshot sample_live(SampleMask mask, bool force_thermal) {
     s.mem_compressed = probe_memory_compressed_bytes();
     s.mem_cache = probe_memory_cache_bytes();
     s.mem_free = probe_memory_free_bytes();
+    {
+        int64_t mp = probe_memory_pressure_level();
+        s.memory_pressure = (mp == 1 || mp == 2 || mp == 4) ? mp : -1;
+    }
     s.net_down = valid_nonneg(probe_net_down_bps());
     s.net_up = valid_nonneg(probe_net_up_bps());
     s.net_sess_down = valid_nonneg(probe_net_session_down_bytes());
@@ -131,6 +137,12 @@ Snapshot sample_live(SampleMask mask, bool force_thermal) {
     s.fan_max = probe_fan_max_rpm();
     s.power_system = valid_watts_mw(probe_power_system_mw());
     s.power_adapter = valid_watts_mw(probe_power_adapter_mw());
+    {
+        int64_t ts = probe_thermal_state();
+        s.thermal_state = (ts >= 0 && ts <= 3) ? ts : -1;
+        int64_t lpm = probe_low_power_mode();
+        s.low_power_mode = (lpm == 0 || lpm == 1) ? lpm : -1;
+    }
     s.soc_cpu = valid_watts_mw(probe_soc_cpu_mw());
     s.soc_gpu = valid_watts_mw(probe_soc_gpu_mw());
     s.soc_ane = valid_watts_mw(probe_soc_ane_mw());
@@ -284,6 +296,33 @@ const char *format_watts_mw(int64_t mw, char *buf, size_t cap) {
     sb_putc(&sb, (char)('0' + (centi % 10)));
     sb_puts(&sb, " W");
     return buf;
+}
+
+/* Apple-standard state labels. Thermal: NSProcessInfoThermalState
+ * (Nominal=0 Fair=1 Serious=2 Critical=3). Memory pressure: XNU
+ * kern.memorystatus_vm_pressure_level dispatch levels
+ * (1 Normal, 2 Warning, 4 Critical). Unknown values stay honest --. */
+const char *format_thermal_state(int64_t state) {
+    switch (state) {
+        case 0: return "Nominal";
+        case 1: return "Fair";
+        case 2: return "Serious";
+        case 3: return "Critical";
+        default: return "--";
+    }
+}
+const char *format_low_power_mode(int64_t on) {
+    if (on == 1) return "On";
+    if (on == 0) return "Off";
+    return "--";
+}
+const char *format_memory_pressure(int64_t level) {
+    switch (level) {
+        case 1: return "Normal";
+        case 2: return "Warning";
+        case 4: return "Critical";
+        default: return "--";
+    }
 }
 
 const char *format_tb_x100(int64_t x100, char *buf, size_t cap) {
@@ -453,6 +492,11 @@ void snapshot_text(const Snapshot *s, StrBuf *out) {
     sb_printf(out, "memory_compressed: %s\n", format_bytes(s->mem_compressed, b1, sizeof(b1)));
     sb_printf(out, "memory_cache: %s\n", format_bytes(s->mem_cache, b1, sizeof(b1)));
     sb_printf(out, "memory_free: %s\n", format_bytes(s->mem_free, b1, sizeof(b1)));
+    if (s->memory_pressure > 0)
+        sb_printf(out, "memory_pressure: %s (%" PRId64 ")\n",
+            format_memory_pressure(s->memory_pressure), s->memory_pressure);
+    else
+        sb_puts(out, "memory_pressure: --\n");
     sb_printf(out, "network: down %s up %s session down %s up %s\n",
         format_rate(s->net_down, b1, sizeof(b1)),
         format_rate(s->net_up, b2, sizeof(b2)),
@@ -500,6 +544,8 @@ void snapshot_text(const Snapshot *s, StrBuf *out) {
     sb_printf(out, "power: system %s adapter %s\n",
         format_watts_mw(s->power_system, b1, sizeof(b1)),
         format_watts_mw(s->power_adapter, b2, sizeof(b2)));
+    sb_printf(out, "thermal_state: %s\n", format_thermal_state(s->thermal_state));
+    sb_printf(out, "low_power_mode: %s\n", format_low_power_mode(s->low_power_mode));
     sb_printf(out, "soc_power: package %s cpu %s gpu %s ane %s dram %s dcs %s\n",
         format_watts_mw(s->soc_package, b1, sizeof(b1)),
         format_watts_mw(s->soc_cpu, b2, sizeof(b2)),
@@ -551,6 +597,10 @@ void snapshot_json(const Snapshot *s, StrBuf *out) {
     sb_puts(out, ",\"memory_compressed_bytes\":"); sb_json_i64(out, s->mem_compressed);
     sb_puts(out, ",\"memory_cache_bytes\":"); sb_json_i64(out, s->mem_cache);
     sb_puts(out, ",\"memory_free_bytes\":"); sb_json_i64(out, s->mem_free);
+    sb_puts(out, ",\"memory_pressure\":");
+    if (s->memory_pressure > 0) sb_printf(out, "\"%s\"", format_memory_pressure(s->memory_pressure));
+    else sb_puts(out, "null");
+    sb_puts(out, ",\"memory_pressure_level\":"); sb_json_i64(out, s->memory_pressure);
     sb_puts(out, ",\"network_down_bps\":"); sb_json_i64(out, s->net_down);
     sb_puts(out, ",\"network_up_bps\":"); sb_json_i64(out, s->net_up);
     sb_puts(out, ",\"network_session_down_bytes\":"); sb_json_i64(out, s->net_sess_down);
@@ -584,7 +634,12 @@ void snapshot_json(const Snapshot *s, StrBuf *out) {
     sb_puts(out, ",\"fan_max_rpm\":"); sb_json_i64(out, s->fan_max);
     sb_puts(out, ",\"power_mw\":{\"system\":"); sb_json_i64(out, s->power_system);
     sb_puts(out, ",\"adapter\":"); sb_json_i64(out, s->power_adapter);
-    sb_puts(out, "},\"soc_power_mw\":{\"package\":"); sb_json_i64(out, s->soc_package);
+    sb_puts(out, "},\"thermal_state\":");
+    if (s->thermal_state >= 0) sb_printf(out, "\"%s\"", format_thermal_state(s->thermal_state));
+    else sb_puts(out, "null");
+    sb_puts(out, ",\"low_power_mode\":");
+    sb_puts(out, s->low_power_mode < 0 ? "null" : (s->low_power_mode == 1 ? "true" : "false"));
+    sb_puts(out, ",\"soc_power_mw\":{\"package\":"); sb_json_i64(out, s->soc_package);
     sb_puts(out, ",\"cpu\":"); sb_json_i64(out, s->soc_cpu);
     sb_puts(out, ",\"gpu\":"); sb_json_i64(out, s->soc_gpu);
     sb_puts(out, ",\"ane\":"); sb_json_i64(out, s->soc_ane);

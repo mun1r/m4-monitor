@@ -58,11 +58,13 @@ int64_t probe_load_15m_x100(void);
 int64_t probe_load_1m_x100(void);
 int64_t probe_load_5m_x100(void);
 int64_t probe_loadavg_refresh(void);
+int64_t probe_low_power_mode(void); /* 1 on, 0 off, -1 unavailable */
 int64_t probe_logical_cpus(void);
 int64_t probe_memory_app_bytes(void);
 int64_t probe_memory_cache_bytes(void);
 int64_t probe_memory_compressed_bytes(void);
 int64_t probe_memory_free_bytes(void);
+int64_t probe_memory_pressure_level(void); /* sysctl 1/2/4, -1 unavailable */
 int64_t probe_memory_refresh(void);
 int64_t probe_memory_used_bytes(void);
 int64_t probe_memory_wired_bytes(void);
@@ -104,6 +106,7 @@ int64_t probe_temp_soc_x10(void);
 int64_t probe_temp_ssd_x10(void);
 int64_t probe_thermal_refresh(void);
 int64_t probe_thermal_refresh_force(void);
+int64_t probe_thermal_state(void); /* NSProcessInfoThermalState 0..3, -1 unavailable */
 int64_t probe_total_memory_bytes(void);
 int64_t probe_uptime_seconds(void);
 int64_t probe_wait_ms(int64_t ms);

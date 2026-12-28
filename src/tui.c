@@ -563,9 +563,14 @@ static void build_memory(Panel *p, const TuiState *s, bool detailed, int64_t inn
     if (detailed) {
         Line *l2 = panel_add_line(p, inner_w);
         if (l2) {
-            line_append_kv(l2, s, "Cached Files ", format_bytes(s->snap.mem_cache, b1, sizeof(b1)), false, 0, false);
+            line_append_kv(l2, s, "Memory Pressure ",
+                format_memory_pressure(s->snap.memory_pressure), false, 0, false);
+            line_append_kv(l2, s, "  Cached Files ", format_bytes(s->snap.mem_cache, b1, sizeof(b1)), false, 0, false);
             line_append_kv(l2, s, "  Free ", format_bytes(s->snap.mem_free, b1, sizeof(b1)), false, 0, false);
         }
+    } else if (l1) {
+        line_append_kv(l1, s, "  Memory Pressure ",
+            format_memory_pressure(s->snap.memory_pressure), false, 0, false);
     }
 }
 
@@ -762,7 +767,8 @@ static void build_disk(Panel *p, const TuiState *s, bool detailed, int64_t inner
     }
 }
 
-/* Power: only SMC System/Adapter are verified; no SoC breakdown. */
+/* Power: SMC System/Adapter + Apple-standard Thermal State and
+ * Low Power Mode (NSProcessInfo); no SoC breakdown. */
 static void build_power(Panel *p, const TuiState *s, bool detailed, int64_t inner_w) {
     panel_init(p, "Power", "SMC", INK_POWER);
     char b1[32];
@@ -770,6 +776,13 @@ static void build_power(Panel *p, const TuiState *s, bool detailed, int64_t inne
     if (l1) {
         line_append_kv(l1, s, "System ", format_watts_mw(s->snap.power_system, b1, sizeof(b1)), true, INK_TEXT, true);
         line_append_kv(l1, s, "  Adapter ", format_watts_mw(s->snap.power_adapter, b1, sizeof(b1)), true, INK_TEXT, true);
+    }
+    Line *l2 = panel_add_line(p, inner_w);
+    if (l2) {
+        line_append_kv(l2, s, "Thermal State ",
+            format_thermal_state(s->snap.thermal_state), false, 0, false);
+        line_append_kv(l2, s, "  Low Power Mode ",
+            format_low_power_mode(s->snap.low_power_mode), false, 0, false);
     }
     if (detailed) {
         int64_t pwr_cadence = s->interval_s > 6 ? s->interval_s : 6;
@@ -1027,6 +1040,9 @@ static void render_compact_frame(const TuiState *s, int64_t width, int64_t heigh
                 }
             }
         }
+        snprintf(lbl, sizeof(lbl), "%sMemory Pressure ", sep);
+        line_append_kv(r_mem, s, lbl,
+            format_memory_pressure(s->snap.memory_pressure), false, 0, false);
     }
     /* 4. Network */
     Line *r_net = panel_add_line(card, inner_w);
@@ -1107,13 +1123,20 @@ static void render_compact_frame(const TuiState *s, int64_t width, int64_t heigh
             line_append_kv(r_dsk, s, lbl, dr, false, 0, false);
         }
     }
-    /* 6. Power: System/Adapter only */
+    /* 6. Power: System/Adapter + Thermal State / Low Power Mode */
     Line *r_pwr = panel_add_line(card, inner_w);
     if (r_pwr) {
         line_acc(r_pwr, s, INK_POWER, true, "Power   ");
         line_append_kv(r_pwr, s, "System ", format_watts_mw(s->snap.power_system, b1, sizeof(b1)), true, INK_TEXT, true);
         snprintf(lbl, sizeof(lbl), "%sAdapter ", sep);
         line_append_kv(r_pwr, s, lbl, format_watts_mw(s->snap.power_adapter, b1, sizeof(b1)), true, INK_TEXT, true);
+        snprintf(lbl, sizeof(lbl), "%sThermal State ", sep);
+        if (line_append_kv(r_pwr, s, lbl,
+                format_thermal_state(s->snap.thermal_state), false, 0, false)) {
+            snprintf(lbl, sizeof(lbl), "%sLow Power Mode ", sep);
+            line_append_kv(r_pwr, s, lbl,
+                format_low_power_mode(s->snap.low_power_mode), false, 0, false);
+        }
     }
     /* 7. SMART */
     Line *r_smt = panel_add_line(card, inner_w);

@@ -181,6 +181,7 @@ static void test_render_frame_smoke(void) {
     s.snap.gpu_renderer_x10 = 130;
     s.snap.gpu_tiler_x10 = 140;
     s.snap.gpu_mem_in_use = 277243494;
+    s.snap.thermal_state = 0; s.snap.low_power_mode = 0; s.snap.memory_pressure = 1;
     s.interval_s = 2;
     s.color = true;
     s.ascii = false;
@@ -197,7 +198,9 @@ static void test_render_frame_smoke(void) {
     assert(contains(sb.data, "Wear Remaining "));
     assert(contains(sb.data, "Percentage Used "));
     assert(!contains(sb.data, "used --"));
-    assert(!contains(sb.data, "Thermal"));
+    assert(contains(sb.data, "Thermal State ") && contains(sb.data, "Nominal"));
+    assert(contains(sb.data, "Low Power Mode ") && contains(sb.data, "Off"));
+    assert(contains(sb.data, "Memory Pressure ") && contains(sb.data, "Normal"));
     assert(!contains(sb.data, "DCS"));
     assert(!contains(sb.data, "ANE"));
     assert(!contains(sb.data, "SoC"));
@@ -222,7 +225,7 @@ static void test_render_frame_smoke(void) {
     assert(contains(sb.data, "Memory"));
     assert(contains(sb.data, "Network"));
     assert(contains(sb.data, "Disk"));
-    assert(!contains(sb.data, "Thermal"));
+    assert(contains(sb.data, "Thermal State ") && contains(sb.data, "Nominal"));
     assert(!contains(sb.data, "DCS"));
     assert(!contains(sb.data, "ANE"));
     assert(contains(sb.data, "Power "));
@@ -258,7 +261,7 @@ static void test_layout_fit_and_toggle(void) {
     sb_init(&sb, fbuf, sizeof(fbuf));
     render_frame(&s, 80, 20, &sb);
     assert(count_lines(sb.data) <= 20);
-    assert(!contains(sb.data, "Thermal"));
+    assert(!contains(sb.data, "Nominal"));
     assert(!contains(sb.data, "█"));
     assert(contains(sb.data, "?"));
 
@@ -357,6 +360,7 @@ static void test_high_load_no_dangling_and_fit(void) {
     s.snap.temp_pmu2 = 744; s.snap.temp_ssd = 634;
     s.snap.fan_rpm = 4900; s.snap.fan_max = 4900;
     s.snap.power_system = 38750; s.snap.power_adapter = 39280;
+    s.snap.thermal_state = 2; s.snap.low_power_mode = 1; s.snap.memory_pressure = 2;
     s.snap.soc_package = 25520; s.snap.soc_cpu = 15150; s.snap.soc_gpu = 8080;
     s.snap.soc_ane = 1000; s.snap.soc_dram = 1290; s.snap.soc_dcs = -1;
     s.snap.smart_status_ok = 1; s.snap.smart_wear_remaining = 100; s.snap.smart_percentage_used = 0;
@@ -383,22 +387,23 @@ static void test_high_load_no_dangling_and_fit(void) {
     assert_clean_fit(&s, 36, 12);
     assert_clean_fit(&s, 30, 12);
 
-    /* Compact: no thermal cues; Compressed still shown */
+    /* Compact: no temperature cues; Compressed still shown */
     static char fbuf[32768], plain[32768];
     StrBuf sb;
     sb_init(&sb, fbuf, sizeof(fbuf));
     render_frame(&s, 120, 30, &sb);
     strip_ansi(sb.data, plain, sizeof(plain));
-    assert(!contains(plain, "Thermal"));
     assert(!contains(plain, "98.5"));
     assert(contains(plain, "Compressed 2.8 GB"));
 
-    /* Full: only verified metrics — no Thermal/DCS/ANE/SoC; SMART Percentage Used 0% */
+    /* Full: only verified metrics — Thermal State yes, DCS/ANE/SoC no */
     s.compact = false;
     sb_init(&sb, fbuf, sizeof(fbuf));
     render_frame(&s, 120, 30, &sb);
     strip_ansi(sb.data, plain, sizeof(plain));
-    assert(!contains(plain, "Thermal"));
+    assert(contains(plain, "Thermal State Serious"));
+    assert(contains(plain, "Low Power Mode On"));
+    assert(contains(plain, "Memory Pressure Warning"));
     assert(!contains(plain, "DCS"));
     assert(!contains(plain, "ANE"));
     assert(!contains(plain, "SoC"));
@@ -418,7 +423,7 @@ static void test_high_load_no_dangling_and_fit(void) {
     render_frame(&s, 80, 35, &sb);
     strip_ansi(sb.data, plain, sizeof(plain));
     assert(contains(plain, "Adapter"));
-    assert(!contains(plain, "Thermal"));
+    assert(contains(plain, "Thermal State Serious"));
     assert(count_lines(sb.data) <= 35);
 
     /* Light theme must not emit dark INK_TEXT (#d5dcf5) escape */
@@ -439,6 +444,22 @@ static void test_json_nulls_and_version(void) {
     assert(contains(sb.data, "\"logical_cpus\":null"));
     assert(contains(sb.data, "\"uptime_seconds\":null"));
     assert(contains(sb.data, "\"memory_total_bytes\":null"));
+    assert(contains(sb.data, "\"thermal_state\":null"));
+    assert(contains(sb.data, "\"low_power_mode\":null"));
+    assert(contains(sb.data, "\"memory_pressure\":null"));
+    assert(contains(sb.data, "\"memory_pressure_level\":null"));
+    s.thermal_state = 1; s.low_power_mode = 1; s.memory_pressure = 4;
+    sb_init(&sb, buf, sizeof(buf));
+    snapshot_json(&s, &sb);
+    assert(contains(sb.data, "\"thermal_state\":\"Fair\""));
+    assert(contains(sb.data, "\"low_power_mode\":true"));
+    assert(contains(sb.data, "\"memory_pressure\":\"Critical\""));
+    assert(contains(sb.data, "\"memory_pressure_level\":4"));
+    sb_init(&sb, buf, sizeof(buf));
+    snapshot_text(&s, &sb);
+    assert(contains(sb.data, "thermal_state: Fair"));
+    assert(contains(sb.data, "low_power_mode: On"));
+    assert(contains(sb.data, "memory_pressure: Critical (4)"));
     assert(strcmp(version_text(), "m4-monitor 1.0.2 (C11)\n") == 0);
 }
 
