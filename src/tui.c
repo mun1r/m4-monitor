@@ -557,8 +557,8 @@ static void build_memory(Panel *p, const TuiState *s, bool detailed, int64_t inn
 
     Line *l1 = panel_add_line(p, inner_w);
     if (l1) {
-        line_append_kv(l1, s, "App Memory ", format_bytes(s->snap.mem_app, b1, sizeof(b1)), false, 0, false);
-        line_append_kv(l1, s, "  Wired Memory ", format_bytes(s->snap.mem_wired, b1, sizeof(b1)), false, 0, false);
+        line_append_kv(l1, s, "App ", format_bytes(s->snap.mem_app, b1, sizeof(b1)), false, 0, false);
+        line_append_kv(l1, s, "  Wired ", format_bytes(s->snap.mem_wired, b1, sizeof(b1)), false, 0, false);
         const char *clab = "  Compressed ";
         if (!line_append_kv(l1, s, clab, format_bytes(s->snap.mem_compressed, b1, sizeof(b1)), false, 0, false))
             line_append_kv(l1, s, "  comp ", format_bytes(s->snap.mem_compressed, b1, sizeof(b1)), false, 0, false);
@@ -794,7 +794,7 @@ static void build_disk(Panel *p, const TuiState *s, bool detailed, int64_t inner
 /* Power: SMC System/Adapter + Apple-standard Thermal State and
  * Low Power Mode (NSProcessInfo); no SoC breakdown. */
 static void build_power(Panel *p, const TuiState *s, bool detailed, int64_t inner_w) {
-    panel_init(p, "Power", "SMC", INK_POWER);
+    panel_init(p, "Power", "", INK_POWER);
     char b1[32];
     Line *l1 = panel_add_line(p, inner_w);
     if (l1) {
