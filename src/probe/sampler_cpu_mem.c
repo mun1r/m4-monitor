@@ -472,7 +472,12 @@ int64_t probe_copy_cpu_cores(int64_t *out_x10, size_t x10_len,
 static int64_t mem_used = -1, mem_app = -1, mem_wired = -1;
 static int64_t mem_compressed = -1, mem_cache = -1, mem_free = -1;
 
+static VmCounters vm = {-1, -1, -1};
+
+VmCounters probe_vm_counters(void) { return vm; }
+
 int64_t probe_memory_refresh(void) {
+    vm = (VmCounters){-1, -1, -1};
     mem_used = mem_app = mem_wired = mem_compressed = mem_cache = mem_free = -1;
 #if defined(__APPLE__)
     mach_port_t host = host_port();
@@ -487,9 +492,12 @@ int64_t probe_memory_refresh(void) {
     vm_statistics64_data_t stats;
     mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
     if (host_statistics64(host, HOST_VM_INFO64, (host_info64_t)&stats,
-                          &count) != KERN_SUCCESS) {
+                          &count) != KERN_SUCCESS || count < HOST_VM_INFO64_COUNT) {
         return 0;
     }
+    vm.pageouts = probe_clamp_i64(stats.pageouts);
+    vm.compressions = probe_clamp_i64(stats.compressions);
+    vm.decompressions = probe_clamp_i64(stats.decompressions);
     uint64_t app_pages = stats.internal_page_count >= stats.purgeable_count
                              ? (uint64_t)(stats.internal_page_count -
                                           stats.purgeable_count)

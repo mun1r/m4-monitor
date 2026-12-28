@@ -16,6 +16,7 @@ const char *help_text(void) {
            "  --compact, -c           compact dashboard (ideal for split panes)\n"
            "  --snapshot              one-shot plain-text snapshot, then exit\n"
            "  --json                  one-shot JSON snapshot, then exit\n"
+           "  --serial                include Mac serial in --snapshot or --json (private)\n"
            "  --interval <1..10>      TUI refresh interval in seconds (default 2)\n"
            "  --unicode               force Unicode box-drawing and block glyphs\n"
            "  --ascii                 force ASCII glyphs\n"
@@ -67,6 +68,7 @@ CliAction arg_action(const char *arg) {
     if (strcmp(arg, "--tui-no-gpu") == 0) return CLI_TUI_NO_GPU;
     if (strcmp(arg, "--diag") == 0) return CLI_DIAG;
     if (strcmp(arg, "--snapshot") == 0) return CLI_SNAPSHOT;
+    if (strcmp(arg, "--serial") == 0) return CLI_SERIAL;
     if (strcmp(arg, "--json") == 0) return CLI_JSON;
     if (strcmp(arg, "--help") == 0 || strcmp(arg, "-h") == 0) return CLI_HELP;
     if (strcmp(arg, "--version") == 0 || strcmp(arg, "-V") == 0) return CLI_VERSION;

@@ -31,6 +31,10 @@ static int64_t net_down = -1, net_up = -1, net_sess_down = -1, net_sess_up = -1;
 static char eth_name[32] = "", eth_ip[64] = "", wifi_name[32] = "", wifi_ip[64] = "";
 static int64_t eth_down = -1, eth_up = -1, eth_sess_down = -1, eth_sess_up = -1;
 static int64_t wifi_down = -1, wifi_up = -1, wifi_sess_down = -1, wifi_sess_up = -1;
+static WifiRadio wifi_radio;
+
+WifiRadio probe_wifi_radio(void) { return wifi_radio; }
+
 static int64_t eth_link_bps = -1, wifi_link_bps = -1;
 static void refresh_link_speeds(double now); /* defined per platform below */
 static double last_net_refresh = -1000.0, last_ip_refresh = -1000.0;
@@ -303,15 +307,9 @@ static const char *cached_if_name(uint32_t index, double now) {
  * controller (parent entry) publishes "IOLinkSpeed" (OSNumber, bit/s,
  * IONetworkingFamily kIOLinkSpeed). Walk up a few parents because USB
  * Ethernet publishes state on the driver level above the interface.
- * Wi-Fi: CoreWLAN CWInterface.transmitRate (Mbps, Apple-documented;
- * 0 when not associated) via the Objective-C runtime from C, the same
- * pattern as Thermal State. CoreWLAN is linked on Darwin so
- * CWWiFiClient is registered. Cadence: Ethernet 10 s, Wi-Fi 5 s, or
- * immediately when the selected interface name changes. Any missing
- * class/selector/property or implausible value reports -1 (honest --). */
+ * Wi-Fi: CoreWLAN samples the selected BSD interface in apple.m. */
 #include <IOKit/IOKitLib.h>
-#include <dlfcn.h>
-#include <objc/runtime.h>
+
 
 static double last_eth_link_refresh = -1000.0;
 static double last_wifi_link_refresh = -1000.0;
@@ -371,59 +369,6 @@ static int64_t ethernet_link_speed_bps(const char *bsd_name) {
     return result;
 }
 
-typedef id (*NetMsgSendId)(id, SEL);
-typedef id (*NetMsgSendIdId)(id, SEL, id);
-typedef id (*NetMsgSendIdCStr)(id, SEL, const char *);
-typedef double (*NetMsgSendDouble)(id, SEL);
-static void *net_msg_send_raw(void) {
-    static void *raw = NULL;
-    if (!raw) raw = dlsym(RTLD_DEFAULT, "objc_msgSend");
-    return raw;
-}
-#define NET_MSG_SEND(type, name) \
-    static type name(void) { \
-        type fn = NULL; void *raw = net_msg_send_raw(); \
-        if (raw) memcpy(&fn, &raw, sizeof(fn)); \
-        return fn; \
-    }
-NET_MSG_SEND(NetMsgSendId, net_send_id)
-NET_MSG_SEND(NetMsgSendIdId, net_send_id_id)
-NET_MSG_SEND(NetMsgSendIdCStr, net_send_id_cstr)
-NET_MSG_SEND(NetMsgSendDouble, net_send_double)
-#undef NET_MSG_SEND
-
-static int64_t wifi_link_speed_bps(const char *bsd_name) {
-    Class client_cls = objc_getClass("CWWiFiClient");
-    Class string_cls = objc_getClass("NSString");
-    NetMsgSendId send_id = net_send_id();
-    NetMsgSendIdId send_id_id = net_send_id_id();
-    NetMsgSendIdCStr send_id_cstr = net_send_id_cstr();
-    NetMsgSendDouble send_double = net_send_double();
-    if (!client_cls || !string_cls || !send_id || !send_id_id ||
-        !send_id_cstr || !send_double)
-        return -1;
-    SEL shared_sel = sel_registerName("sharedWiFiClient");
-    SEL iface_sel = sel_registerName("interfaceWithName:");
-    SEL name_sel = sel_registerName("stringWithUTF8String:");
-    SEL rate_sel = sel_registerName("transmitRate");
-    if (!class_getClassMethod(client_cls, shared_sel) ||
-        !class_getClassMethod(string_cls, name_sel))
-        return -1;
-    id client = send_id((id)client_cls, shared_sel);
-    if (!client ||
-        !class_respondsToSelector(object_getClass(client), iface_sel))
-        return -1;
-    id name = send_id_cstr((id)string_cls, name_sel, bsd_name);
-    if (!name) return -1;
-    id iface = send_id_id(client, iface_sel, name);
-    if (!iface ||
-        !class_respondsToSelector(object_getClass(iface), rate_sel))
-        return -1;
-    double mbps = send_double(iface, rate_sel);
-    if (!(mbps > 0.0) || mbps > 100000.0) return -1; /* 0 = not associated */
-    return (int64_t)(mbps * 1000000.0 + 0.5);
-}
-
 static void refresh_link_speeds(double now) {
     if (eth_name[0] == '\0') {
         eth_link_bps = -1;
@@ -436,6 +381,7 @@ static void refresh_link_speeds(double now) {
         eth_link_bps = ethernet_link_speed_bps(eth_name);
     }
     if (wifi_name[0] == '\0') {
+        wifi_radio = (WifiRadio){0};
         wifi_link_bps = -1;
         wifi_link_name[0] = '\0';
     } else if (strcmp(wifi_link_name, wifi_name) != 0 ||
@@ -443,7 +389,7 @@ static void refresh_link_speeds(double now) {
         last_wifi_link_refresh = now;
         strncpy(wifi_link_name, wifi_name, sizeof(wifi_link_name) - 1);
         wifi_link_name[sizeof(wifi_link_name) - 1] = '\0';
-        wifi_link_bps = wifi_link_speed_bps(wifi_name);
+        wifi_link_bps = apple_wifi_read(wifi_name, &wifi_radio);
     }
 }
 
@@ -546,6 +492,7 @@ int64_t probe_network_refresh(void) {
 #else
 static void refresh_link_speeds(double now) {
     (void)now;
+    wifi_radio = (WifiRadio){0};
     eth_link_bps = wifi_link_bps = -1;
 }
 int64_t probe_network_refresh(void) {
@@ -633,6 +580,7 @@ void probe_net_on_wake(void) {
     net_state.rebase_next = 1;
     net_down = net_up = -1;
     eth_down = eth_up = wifi_down = wifi_up = -1;
+    wifi_radio = (WifiRadio){0};
     eth_link_bps = wifi_link_bps = -1;
     last_net_refresh = -1000.0;
     last_ip_refresh = -1000.0;

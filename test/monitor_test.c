@@ -326,13 +326,16 @@ static void assert_clean_fit(TuiState *s, int64_t w, int64_t h) {
     assert(count_lines(sb.data) <= h);
     assert(max_line_cols(sb.data) <= w);
     strip_ansi(sb.data, plain, sizeof(plain));
-    assert(!contains(plain, "write  "));
-    assert(!contains(plain, "write │"));
-    assert(!contains(plain, "write\n"));
-    assert(!contains(plain, "↑ │"));
-    assert(!contains(plain, "↑  │"));
-    assert(!contains(plain, "↑\n"));
-    assert(!contains(plain, "wired │"));
+    /* Aligned fields may contain padding. Reject labels with no value. */
+    const char *labels[] = {"write ", "wired ", "↑ "};
+    for (size_t i = 0; i < sizeof(labels) / sizeof(labels[0]); i++) {
+        const char *pos = plain;
+        while ((pos = strstr(pos, labels[i]))) {
+            pos += strlen(labels[i]);
+            while (*pos == ' ') pos++;
+            assert(*pos == '-' || (*pos >= '0' && *pos <= '9'));
+        }
+    }
 }
 
 static void test_high_load_no_dangling_and_fit(void) {
@@ -512,6 +515,61 @@ static void test_json_nulls_and_version(void) {
     assert(strcmp(version_text(), "m4-monitor " M4_MONITOR_VERSION " (C11)\n") == 0);
 }
 
+static void test_system_metrics(void) {
+    TuiState state = {0};
+    state.interval_s = 2;
+    state.mode = SAMPLE_ALL;
+    state.snap = snapshot_empty();
+    Snapshot *s = &state.snap;
+    static char buf[32768], plain[32768];
+    StrBuf out;
+    sb_init(&out, buf, sizeof(buf));
+    snapshot_json(s, &out);
+    assert(contains(buf, "\"vm_pageouts\":null"));
+    assert(contains(buf, "\"rssi_dbm\":null"));
+    assert(contains(buf, "\"adapter_rating_w\":null"));
+    assert(!contains(buf, "serial"));
+    assert(arg_action("--serial") == CLI_SERIAL);
+
+    s->vm = (VmCounters){0, 1200, 813};
+    s->radio = (WifiRadio){-52, -93, 44, "802.11ax"};
+    strcpy(s->chip, "Apple M4");
+    strcpy(s->model, "Mac16,10");
+    strcpy(s->os, "15.4");
+    strcpy(s->power_source, "AC Power");
+    s->adapter_rating = 67;
+    s->swap_used = 0;
+    s->swap_total = 1073741824;
+    s->inventory_json = "{\"displays\":[{\"refresh_hz\":null}]}";
+    sb_init(&out, buf, sizeof(buf));
+    snapshot_json(s, &out);
+    assert(contains(buf, "\"inventory\":{\"displays\":["));
+    assert(contains(buf, "\"vm_pageouts\":0"));
+    assert(contains(buf, "\"vm_compressions\":1200"));
+    assert(contains(buf, "\"vm_decompressions\":813"));
+    assert(contains(buf, "\"rssi_dbm\":-52"));
+    assert(contains(buf, "\"noise_dbm\":-93"));
+    assert(contains(buf, "\"channel\":44"));
+    assert(contains(buf, "\"phy\":\"802.11ax\""));
+    assert(contains(buf, "\"adapter_rating_w\":67"));
+    sb_init(&out, buf, sizeof(buf));
+    snapshot_text(s, &out);
+    assert(contains(buf, "wifi_noise: -93 dBm"));
+    assert(contains(buf, "power_source: AC Power"));
+    sb_init(&out, buf, sizeof(buf));
+    render_frame(&state, 120, 30, &out);
+    strip_ansi(buf, plain, sizeof(plain));
+    assert(contains(plain, "Apple M4"));
+    assert(contains(plain, "RSSI -52 dBm"));
+    assert(contains(plain, "pageouts 0"));
+    assert(contains(plain, "swap 0 B / 1.0 GiB"));
+    assert(contains(plain, "Rated 67 W"));
+    for (int width = 40; width <= 140; width += 10) {
+        assert_clean_fit(&state, width, 30);
+        assert_clean_fit(&state, width, 14);
+    }
+}
+
 static void test_frame_diff_and_height_fit(void) {
     TuiState s;
     memset(&s, 0, sizeof(s));
@@ -573,7 +631,8 @@ int main(void) {
     test_layout_fit_and_toggle();
     test_high_load_no_dangling_and_fit();
     test_json_nulls_and_version();
+    test_system_metrics();
     test_frame_diff_and_height_fit();
-    printf("monitor_test: 10 passed, 0 failed\n");
+    printf("monitor_test: 11 passed, 0 failed\n");
     return 0;
 }

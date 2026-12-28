@@ -18,6 +18,7 @@ typedef enum {
     CLI_DIAG,
     CLI_SNAPSHOT,
     CLI_JSON,
+    CLI_SERIAL,
     CLI_HELP,
     CLI_VERSION,
     CLI_INTERVAL,

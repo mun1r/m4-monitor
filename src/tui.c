@@ -583,8 +583,13 @@ static void build_memory(Panel *p, const TuiState *s, bool detailed, int64_t inn
         if (l2) {
             line_append_kv(l2, s, "cache ", format_bytes(s->snap.mem_cache, b1, sizeof(b1)), false, 0, false);
             line_append_kv(l2, s, "  free ", format_bytes(s->snap.mem_free, b1, sizeof(b1)), false, 0, false);
-            if (s->snap.swap_used >= 0)
-                line_append_kv(l2, s, "  swap ", format_bytes(s->snap.swap_used, b1, sizeof(b1)), false, 0, false);
+            if (s->snap.swap_used >= 0) {
+                format_bytes(s->snap.swap_used, b1, sizeof(b1));
+                format_bytes(s->snap.swap_total, b2, sizeof(b2));
+                snprintf(val, sizeof(val), "%s / %s", b1, b2);
+                if (s->snap.swap_total < 0 || !line_append_kv(l2, s, "  swap ", val, false, 0, false))
+                    line_append_kv(l2, s, "  swap ", b1, false, 0, false);
+            }
         }
     }
 }
@@ -907,6 +912,50 @@ static void append_compact_temp(Line *l, const TuiState *s, const char *prefix, 
     line_acc(l, s, hot ? temp_hex(x10) : INK_TEXT, hot, full);
 }
 
+/* Only use spare rows. Existing readings keep priority on small terminals. */
+static void add_details(Panel *memory, Panel *network, Panel *power,
+                        const TuiState *s, int64_t width, int64_t left_room, int64_t right_room) {
+    const Snapshot *v = &s->snap;
+    char buf[32];
+    if (left_room > 0 && v->vm.pageouts >= 0) {
+        Line *line = panel_add_line(memory, width);
+        if (line) {
+            line_append_kv(line, s, "pageouts ", format_count(v->vm.pageouts, buf, sizeof(buf)), false, 0, false);
+            line_append_kv(line, s, "  comp ", format_count(v->vm.compressions, buf, sizeof(buf)), false, 0, false);
+            line_append_kv(line, s, "  decomp ", format_count(v->vm.decompressions, buf, sizeof(buf)), false, 0, false);
+            left_room--;
+        }
+    }
+    const WifiRadio *wifi = &v->radio;
+    if (left_room > 0 && (wifi->rssi || wifi->noise || wifi->channel || wifi->phy[0])) {
+        Line *line = panel_add_line(network, width);
+        if (line) {
+            line_dim(line, s, "Wi-Fi");
+            if (wifi->rssi) {
+                snprintf(buf, sizeof(buf), "%d dBm", wifi->rssi);
+                line_append_kv(line, s, " RSSI ", buf, false, 0, false);
+            }
+            if (wifi->noise) {
+                snprintf(buf, sizeof(buf), "%d dBm", wifi->noise);
+                line_append_kv(line, s, " noise ", buf, false, 0, false);
+            }
+            if (wifi->channel)
+                line_append_kv(line, s, " ch ", format_count(wifi->channel, buf, sizeof(buf)), false, 0, false);
+            if (wifi->phy[0]) line_append_kv(line, s, " ", wifi->phy, false, 0, false);
+        }
+    }
+    if (right_room > 0 && (v->power_source[0] || v->adapter_rating > 0)) {
+        Line *line = panel_add_line(power, width);
+        if (line) {
+            if (v->power_source[0]) line_append_kv(line, s, "Source ", v->power_source, false, 0, false);
+            if (v->adapter_rating > 0) {
+                snprintf(buf, sizeof(buf), "%" PRId64 " W", v->adapter_rating);
+                line_append_kv(line, s, line->cols ? "  Rated " : "Rated ", buf, false, 0, false);
+            }
+        }
+    }
+}
+
 static void build_header_line(Line *hdr, const TuiState *s, int64_t content_w, const char *meta) {
     const char *sep = s->ascii ? " | " : " · ";
     const char *dot = s->ascii ? "*" : "●";
@@ -919,6 +968,13 @@ static void build_header_line(Line *hdr, const TuiState *s, int64_t content_w, c
     if (s->snap.smart_status_ok == 0)
         line_acc(hdr, s, INK_RED, true, " [SMART WARNING]");
     if (s->paused) line_acc(hdr, s, INK_AMBER, true, " [PAUSED]");
+    const char *identity[] = {s->snap.chip, s->snap.model, s->snap.os};
+    for (size_t i = 0; i < 3; i++) {
+        if (!identity[i][0]) continue;
+        const char *prefix = i == 2 ? "  macOS " : "  ";
+        int64_t need = utf8_cols(prefix) + utf8_cols(identity[i]) + utf8_cols(meta) + 2;
+        if (line_can_fit(hdr, need)) line_append_kv(hdr, s, prefix, identity[i], false, 0, false);
+    }
     int64_t hgap = content_w - hdr->cols - utf8_cols(meta);
     if (hgap > 1) {
         line_append_spaces(hdr, hgap);
@@ -1270,6 +1326,13 @@ void render_frame(TuiState *s, int64_t width, int64_t height, StrBuf *frame) {
     build_thermal(&g_panels[5], s, detailed, inner_w);
     build_power(&g_panels[6], s, detailed, inner_w);
 
+    if (wide && detailed) {
+        /* Each column has one heading per panel and a gap between panels. */
+        int64_t left_room = body_budget - 7, right_room = body_budget - 5;
+        for (int i = 0; i < 4; i++) left_room -= (int64_t)g_panels[i].count;
+        for (int i = 4; i < 7; i++) right_room -= (int64_t)g_panels[i].count;
+        add_details(&g_panels[2], &g_panels[3], &g_panels[6], s, inner_w, left_room, right_room);
+    }
     Column left = {0}, right = {0};
     for (int i = 0; i < 7; i++)
         add_panel(wide && i >= 4 ? &right : &left, &g_panels[i], s, inner_w, wide || detailed);

@@ -32,3 +32,25 @@ Use `--theme light` or `--theme dark` to override automatic detection. SSH sessi
 - **Memory and disk.** On macOS, used memory includes app, wired and compressed memory. Used storage equals total minus available space and includes APFS purgeable space, so it can differ from Finder.
 - **Network and disk rates.** Rates need two readings. Long sampling gaps and sleep can reset the baseline. Network totals can be unavailable when an interface cannot be identified.
 - **Diagnostics.** Use `--diag` to inspect sampler timings. Combine isolation flags to narrow down a slow sampler. Both `--tui-no-disk` and `--tui-no-gpu` also disable SMART. See `--help` for all flags.
+
+## Additional macOS readings
+
+The C11 core uses a small Objective-C bridge on macOS. No third-party libraries are required. Full mode uses spare rows for details. Compact mode preserves its eight rows. Both show hardware and OS details when the header has room.
+
+| Reading | Source and meaning |
+| --- | --- |
+| Model, chip, macOS | `hw.model`, `machdep.cpu.brand_string` and `kern.osproductversion`. The model is an identifier. |
+| Pageouts, comp, decomp | [Mach VM statistics](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/mach/vm_statistics.h). Cumulative page counts since boot, distinct from compressed memory in bytes. |
+| Wi-Fi | [CoreWLAN](https://developer.apple.com/documentation/corewlan/cwinterface) reports RSSI and noise in dBm, channel number and active PHY mode for the selected interface. Sampled at most every five seconds unless the interface changes. |
+| Power source and rated watts | [IOPowerSources](https://developer.apple.com/documentation/iokit/iopowersources_h). Rated capacity differs from measured power draw. A desktop Mac may report no external adapter rating. |
+
+### One-shot inventory
+
+Run `m4-monitor --json` or `m4-monitor --snapshot`. The `inventory` object is collected once per report. Missing entries indicate unavailable or disabled sources.
+
+- CoreGraphics reports active display mode pixel dimensions and nominal refresh rate. A zero refresh rate becomes `null`. It does not describe instantaneous variable refresh.
+- Foundation lists visible local volumes under `/Volumes/` with total and available bytes. APFS volumes may share storage. Do not sum their capacities or treat a difference between capacity estimates as purgeable space.
+- SystemConfiguration provides the global DNS server list and IPv4 router. Scoped DNS resolvers and destination-specific routes may differ.
+- [XNU](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_descrip.c) exposes system-wide open file objects through `kern.num_files`. Multiple descriptors can share one object.
+
+Only `--snapshot --serial` or `--json --serial` requests the platform serial number. Review reports before sharing. IP addresses, DNS, gateways and volume names can identify your network or device even when the serial is omitted.

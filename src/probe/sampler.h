@@ -21,6 +21,21 @@ typedef enum {
     PROBE_TEXT_SMART_MODEL = 4
 } ProbeTextKind;
 
+typedef struct {
+    int64_t pageouts, compressions, decompressions;
+} VmCounters;
+
+typedef struct {
+    int rssi, noise, channel; /* Zero denotes unavailable. Negative dBm is valid. */
+    char phy[16];
+} WifiRadio;
+
+VmCounters probe_vm_counters(void);
+WifiRadio probe_wifi_radio(void);
+#ifdef __APPLE__
+int64_t apple_wifi_read(const char *name, WifiRadio *radio);
+#endif
+
 int64_t probe_check_wake(void);
 int64_t probe_copy_cpu_cores(int64_t *out_x10, size_t x10_len,
                              uint8_t *out_kind, size_t kind_len,

@@ -1,10 +1,11 @@
-/* Entry point for m4-monitor (pure C11). */
+/* Entry point for m4-monitor. */
 #include "cli.h"
 #include "sampler.h"
 #include "snapshot.h"
 #include "tui.h"
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 int main(int argc, char **argv) {
@@ -16,7 +17,7 @@ int main(int argc, char **argv) {
     bool interval_set = false;
     bool tui_only_set = false;
     bool snapshot = false;
-    bool json = false;
+    bool json = false, serial = false;
     int64_t interval_s = 2;
 
     for (int i = 1; i < argc; i++) {
@@ -50,6 +51,7 @@ int main(int argc, char **argv) {
             case CLI_TUI_NO_GPU:     mode &= ~(SAMPLE_GPU | SAMPLE_SMART); break;
             case CLI_DIAG:           diag = true; break;
             case CLI_SNAPSHOT:       snapshot = true; break;
+            case CLI_SERIAL:         serial = true; break;
             case CLI_JSON:           json = true; break;
             case CLI_HELP:           fputs(help_text(), stdout); return 0;
             case CLI_VERSION:        fputs(version_text(), stdout); return 0;
@@ -93,6 +95,10 @@ int main(int argc, char **argv) {
         }
     }
 
+    if (serial && !snapshot && !json) {
+        fprintf(stderr, "m4-monitor: --serial requires --snapshot or --json\n");
+        return 2;
+    }
     if (snapshot && json) {
         fprintf(stderr, "m4-monitor: --snapshot and --json cannot be combined\n");
         return 2;
@@ -110,11 +116,23 @@ int main(int argc, char **argv) {
     probe_wait_ms(1000);
     Snapshot snap = sample_live(mode, true);
 
-    static char out_raw[16384];
+    char *inventory = NULL;
+#ifdef __APPLE__
+    inventory = apple_inventory(mode, serial);
+    snap.inventory_json = inventory;
+#endif
+    size_t capacity = 32768 + (inventory ? strlen(inventory) : 0);
+    char *out_raw = malloc(capacity);
+    if (!out_raw) {
+        free(inventory);
+        return 1;
+    }
     StrBuf out;
-    sb_init(&out, out_raw, sizeof(out_raw));
+    sb_init(&out, out_raw, capacity);
     if (json) snapshot_json(&snap, &out);
     else snapshot_text(&snap, &out);
-    fwrite(out.data, 1, out.len, stdout);
-    return 0;
+    bool ok = out.len < capacity - 1 && fwrite(out.data, 1, out.len, stdout) == out.len;
+    free(out_raw);
+    free(inventory);
+    return ok ? 0 : 1;
 }

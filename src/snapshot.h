@@ -33,6 +33,11 @@ typedef ProbeTextKind TextKind;
 #define TEXT_SMART_MODEL PROBE_TEXT_SMART_MODEL
 
 typedef struct {
+    const char *inventory_json; /* Borrowed JSON from apple_inventory, one-shot only. */
+    VmCounters vm;
+    WifiRadio radio;
+    char model[64], chip[96], os[32], power_source[32];
+    int64_t adapter_rating;
     int64_t cpus;
     int64_t uptime;
     int64_t load_1m_x100;
@@ -126,6 +131,12 @@ typedef struct {
 } History;
 
 void history_push(History *h, char c);
+
+#ifdef __APPLE__
+void apple_system(Snapshot *s, SampleMask mask);
+/* Returns an owned, JSON-encoded object for one-shot reporting. */
+char *apple_inventory(SampleMask mask, bool serial);
+#endif
 
 Snapshot snapshot_empty(void);
 Snapshot sample_live(SampleMask mask, bool force_thermal);

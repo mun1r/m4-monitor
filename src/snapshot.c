@@ -30,6 +30,8 @@ const char *core_kind_tag(uint8_t k) {
 Snapshot snapshot_empty(void) {
     Snapshot s;
     memset(&s, 0, sizeof(s));
+    s.vm = (VmCounters){-1, -1, -1};
+    s.adapter_rating = -1;
     s.cpus = -1;
     s.uptime = -1;
     s.load_1m_x100 = s.load_5m_x100 = s.load_15m_x100 = -1;
@@ -78,7 +80,12 @@ Snapshot sample_live(SampleMask mask, bool force_thermal) {
     }
 
     probe_memory_refresh();
-    if (mask & SAMPLE_NET) probe_network_refresh();
+    s.vm = probe_vm_counters();
+#ifdef __APPLE__
+    apple_system(&s, mask);
+#endif
+    if ((mask & SAMPLE_NET) && probe_network_refresh())
+        s.radio = probe_wifi_radio();
     if (mask & SAMPLE_DISK) probe_disk_refresh();
     if (mask & SAMPLE_THERMAL) {
         if (force_thermal) probe_thermal_refresh_force();
@@ -167,7 +174,8 @@ Snapshot sample_live(SampleMask mask, bool force_thermal) {
     copy_sampler_text(TEXT_SMART_MODEL, s.smart_model);
     s.smart_status_ok = probe_smart_status_ok();
     s.smart_critical_warning = probe_smart_critical_warning();
-    s.smart_percentage_used = valid_smart_pct(probe_smart_percentage_used());
+    /* NVMe Percentage Used is an unsigned byte and may exceed 100. */
+    s.smart_percentage_used = valid_nonneg(probe_smart_percentage_used());
     s.smart_wear_remaining = valid_smart_pct(probe_smart_wear_remaining());
     s.smart_spare = valid_smart_pct(probe_smart_spare());
     s.smart_spare_threshold = valid_smart_pct(probe_smart_spare_threshold());
@@ -499,6 +507,19 @@ const char *format_count(int64_t v, char *buf, size_t cap) {
 void snapshot_text(const Snapshot *s, StrBuf *out) {
     char b1[48], b2[48], b3[48], b4[48], b5[48], b6[48];
     sb_puts(out, "M4 monitor snapshot\n");
+    if (s->model[0]) sb_printf(out, "model: %s\n", s->model);
+    if (s->chip[0]) sb_printf(out, "chip: %s\n", s->chip);
+    if (s->os[0]) sb_printf(out, "macos_version: %s\n", s->os);
+    if (s->inventory_json) sb_printf(out, "inventory: %s\n", s->inventory_json);
+    if (s->power_source[0]) sb_printf(out, "power_source: %s\n", s->power_source);
+    if (s->adapter_rating > 0) sb_printf(out, "adapter_rating: %" PRId64 " W\n", s->adapter_rating);
+    if (s->vm.pageouts >= 0)
+        sb_printf(out, "vm: pageouts %" PRId64 " compressions %" PRId64 " decompressions %" PRId64 "\n",
+                  s->vm.pageouts, s->vm.compressions, s->vm.decompressions);
+    if (s->radio.rssi) sb_printf(out, "wifi_rssi: %d dBm\n", s->radio.rssi);
+    if (s->radio.noise) sb_printf(out, "wifi_noise: %d dBm\n", s->radio.noise);
+    if (s->radio.channel) sb_printf(out, "wifi_channel: %d\n", s->radio.channel);
+    if (s->radio.phy[0]) sb_printf(out, "wifi_phy: %s\n", s->radio.phy);
     if (s->cpus >= 0) sb_printf(out, "logical_cpus: %" PRId64 "\n", s->cpus);
     else sb_puts(out, "logical_cpus: --\n");
     if (s->uptime >= 0) sb_printf(out, "uptime_seconds: %" PRId64 "\n", s->uptime);
@@ -615,6 +636,15 @@ void snapshot_text(const Snapshot *s, StrBuf *out) {
 
 void snapshot_json(const Snapshot *s, StrBuf *out) {
     sb_puts(out, "{\"logical_cpus\":"); sb_json_i64(out, s->cpus);
+    sb_puts(out, ",\"model\":"); append_json_str(out, s->model);
+    sb_puts(out, ",\"chip\":"); append_json_str(out, s->chip);
+    sb_puts(out, ",\"macos_version\":"); append_json_str(out, s->os);
+    sb_puts(out, ",\"inventory\":"); sb_puts(out, s->inventory_json ? s->inventory_json : "null");
+    sb_puts(out, ",\"power_source\":"); append_json_str(out, s->power_source);
+    sb_puts(out, ",\"adapter_rating_w\":"); sb_json_i64(out, s->adapter_rating);
+    sb_puts(out, ",\"vm_pageouts\":"); sb_json_i64(out, s->vm.pageouts);
+    sb_puts(out, ",\"vm_compressions\":"); sb_json_i64(out, s->vm.compressions);
+    sb_puts(out, ",\"vm_decompressions\":"); sb_json_i64(out, s->vm.decompressions);
     sb_puts(out, ",\"uptime_seconds\":"); sb_json_i64(out, s->uptime);
     sb_puts(out, ",\"load_average\":[");
     sb_json_x100(out, s->load_1m_x100); sb_putc(out, ',');
@@ -668,6 +698,12 @@ void snapshot_json(const Snapshot *s, StrBuf *out) {
     sb_puts(out, ",\"session_down_bytes\":"); sb_json_i64(out, s->wifi_sess_down);
     sb_puts(out, ",\"session_up_bytes\":"); sb_json_i64(out, s->wifi_sess_up);
     sb_puts(out, ",\"link_speed_bps\":"); sb_json_i64(out, s->wifi_link_bps);
+    sb_puts(out, ",\"rssi_dbm\":");
+    if (s->radio.rssi) sb_printf(out, "%d", s->radio.rssi); else sb_puts(out, "null");
+    sb_puts(out, ",\"noise_dbm\":");
+    if (s->radio.noise) sb_printf(out, "%d", s->radio.noise); else sb_puts(out, "null");
+    sb_puts(out, ",\"channel\":"); sb_json_i64(out, s->radio.channel ? s->radio.channel : -1);
+    sb_puts(out, ",\"phy\":"); append_json_str(out, s->radio.phy);
     sb_puts(out, "},\"disk_read_bps\":"); sb_json_i64(out, s->disk_read);
     sb_puts(out, ",\"disk_write_bps\":"); sb_json_i64(out, s->disk_write);
     sb_puts(out, ",\"disk_session_read_bytes\":"); sb_json_i64(out, s->disk_sess_read);
