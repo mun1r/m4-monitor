@@ -1037,5 +1037,90 @@ int64_t probe_soc_ane_mw(void) { return soc_ane_mw; }
 int64_t probe_soc_dram_mw(void) { return soc_dram_mw; }
 int64_t probe_soc_dcs_mw(void) { return soc_dcs_mw; }
 int64_t probe_soc_package_mw(void) { return soc_package_mw; }
+/* ---- Apple-standard states (verified definitions, no invented bands) ----
+ * Thermal State: NSProcessInfo.thermalState, NSProcessInfoThermalState
+ * Nominal=0 Fair=1 Serious=2 Critical=3 (Foundation, macOS 10.10.3+).
+ * Low Power Mode: NSProcessInfo.isLowPowerModeEnabled (macOS 12+).
+ * Read via the Objective-C runtime from C (no .m file); Foundation is
+ * linked on Darwin so NSProcessInfo is registered. Any missing class,
+ * selector, or out-of-range value reports -1 (honest --), never a guess.
+ * Memory Pressure: sysctl kern.memorystatus_vm_pressure_level, XNU
+ * dispatch levels 1 Normal / 2 Warning / 4 Critical. */
+#if defined(__APPLE__)
+#include <objc/runtime.h>
+
+/* Typed objc_msgSend entry points resolved via dlsym: calling through
+ * a cast of the variadic declaration trips -Wcast-function-type. */
+typedef id (*MsgSendId)(id, SEL);
+typedef long (*MsgSendLong)(id, SEL);
+typedef BOOL (*MsgSendBool)(id, SEL);
+static void *msg_send_raw(void) {
+    static void *raw = NULL;
+    if (!raw) raw = dlsym(RTLD_DEFAULT, "objc_msgSend");
+    return raw;
+}
+static MsgSendId msg_send_id(void) {
+    MsgSendId fn = NULL; void *raw = msg_send_raw();
+    if (raw) memcpy(&fn, &raw, sizeof(fn));
+    return fn;
+}
+static MsgSendLong msg_send_long(void) {
+    MsgSendLong fn = NULL; void *raw = msg_send_raw();
+    if (raw) memcpy(&fn, &raw, sizeof(fn));
+    return fn;
+}
+static MsgSendBool msg_send_bool(void) {
+    MsgSendBool fn = NULL; void *raw = msg_send_raw();
+    if (raw) memcpy(&fn, &raw, sizeof(fn));
+    return fn;
+}
+
+static id process_info_obj(void) {
+    static id cached = nil;
+    if (!cached) {
+        Class cls = objc_getClass("NSProcessInfo");
+        MsgSendId send = msg_send_id();
+        if (!cls || !send) return nil;
+        SEL sel = sel_registerName("processInfo");
+        if (!class_getClassMethod(cls, sel)) return nil;
+        cached = send((id)cls, sel);
+    }
+    return cached;
+}
+
+int64_t probe_thermal_state(void) {
+    id info = process_info_obj();
+    if (!info) return -1;
+    SEL sel = sel_registerName("thermalState");
+    MsgSendLong send = msg_send_long();
+    if (!send || !class_respondsToSelector(object_getClass(info), sel)) return -1;
+    long state = send(info, sel);
+    return (state >= 0 && state <= 3) ? (int64_t)state : -1;
+}
+
+int64_t probe_low_power_mode(void) {
+    id info = process_info_obj();
+    if (!info) return -1;
+    SEL sel = sel_registerName("isLowPowerModeEnabled");
+    MsgSendBool send = msg_send_bool();
+    if (!send || !class_respondsToSelector(object_getClass(info), sel)) return -1;
+    BOOL on = send(info, sel);
+    return on ? 1 : 0;
+}
+
+int64_t probe_memory_pressure_level(void) {
+    int level = 0;
+    size_t len = sizeof(level);
+    if (sysctlbyname("kern.memorystatus_vm_pressure_level",
+                     &level, &len, NULL, 0) != 0 || len != sizeof(level))
+        return -1;
+    return (level == 1 || level == 2 || level == 4) ? level : -1;
+}
+#else
+int64_t probe_thermal_state(void) { return -1; }
+int64_t probe_low_power_mode(void) { return -1; }
+int64_t probe_memory_pressure_level(void) { return -1; }
+#endif
+
 int64_t probe_diag_therm_ms(void) { return diag_therm_ms; }
 int64_t probe_diag_therm_seq(void) { return therm_seq; }

@@ -163,8 +163,9 @@ int64_t probe_disk_refresh(void) {
                 entry, CFSTR(kIOBlockStorageDriverStatisticsKey),
                 kCFAllocatorDefault, 0);
             if (!stats) {
+                ok = 0; /* physical driver without stats: no partial sum */
                 IOObjectRelease(entry);
-                continue; /* unready/unmounted driver without stats dict */
+                continue;
             }
             if (CFGetTypeID(stats) == CFDictionaryGetTypeID()) {
                 CFDictionaryRef dict = (CFDictionaryRef)stats;
@@ -489,7 +490,7 @@ static int fill_smart_state(const ProbeNVMeSMARTData *raw,
     int threshold = raw->AVAILABLE_SPARE_THRESHOLD;
     int used = raw->PERCENTAGE_USED;
     int temp_k = raw->TEMPERATURE;
-    if (spare > 100 || threshold > 100 || used > 100) return 0;
+    if (spare > 100 || threshold > 100) return 0; /* NVMe percentage_used may exceed 100 */
     if (!any_counter && !(temp_k > 200 && temp_k < 450) && spare == 0 &&
         threshold == 0 && used == 0)
         return 0;

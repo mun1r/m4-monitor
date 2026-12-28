@@ -58,32 +58,45 @@ int probe_counter_update(ProbeCounterState *st, const ProbeSample *samples,
             e->base_in = e->prev_in = samples[s].in;
             e->base_out = e->prev_out = samples[s].out;
             e->rate_in = e->rate_out = -1;
+            e->fin_in = e->fin_out = 0;
             continue;
         }
         e->rate_in = e->rate_out = -1;
         if (gap_rebase) {
-            if (e->prev_in >= e->base_in)
+            if (e->prev_in >= e->base_in) {
                 st->fin_in = probe_sat_add(st->fin_in, e->prev_in - e->base_in);
-            if (e->prev_out >= e->base_out)
+                e->fin_in = probe_sat_add(e->fin_in, e->prev_in - e->base_in);
+            }
+            if (e->prev_out >= e->base_out) {
                 st->fin_out = probe_sat_add(st->fin_out, e->prev_out - e->base_out);
+                e->fin_out = probe_sat_add(e->fin_out, e->prev_out - e->base_out);
+            }
             e->base_in = e->prev_in = samples[s].in;
             e->base_out = e->prev_out = samples[s].out;
             continue;
         }
-        if (samples[s].in < e->prev_in) {
+        if (samples[s].in < e->prev_in ||
+            (elapsed > 0 && (double)(samples[s].in - e->prev_in) >
+                                64.0 * 1024 * 1024 * 1024 * elapsed)) {
             reset = 1;
-            if (e->prev_in >= e->base_in)
+            if (e->prev_in >= e->base_in) {
                 st->fin_in = probe_sat_add(st->fin_in, e->prev_in - e->base_in);
+                e->fin_in = probe_sat_add(e->fin_in, e->prev_in - e->base_in);
+            }
             e->base_in = samples[s].in;
         } else {
             delta_in = probe_sat_add(delta_in, samples[s].in - e->prev_in);
             e->rate_in = (int64_t)((double)(samples[s].in - e->prev_in) /
                                    (elapsed > 0 ? elapsed : 1.0));
         }
-        if (samples[s].out < e->prev_out) {
+        if (samples[s].out < e->prev_out ||
+            (elapsed > 0 && (double)(samples[s].out - e->prev_out) >
+                                64.0 * 1024 * 1024 * 1024 * elapsed)) {
             reset = 1;
-            if (e->prev_out >= e->base_out)
+            if (e->prev_out >= e->base_out) {
                 st->fin_out = probe_sat_add(st->fin_out, e->prev_out - e->base_out);
+                e->fin_out = probe_sat_add(e->fin_out, e->prev_out - e->base_out);
+            }
             e->base_out = samples[s].out;
         } else {
             delta_out = probe_sat_add(delta_out, samples[s].out - e->prev_out);

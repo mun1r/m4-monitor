@@ -227,7 +227,7 @@ int64_t probe_cpu_percent_x10(void) {
     if (now < 0) return -1;
     if (prev_info && prev_cpu_time >= 0) {
         double elapsed = now - prev_cpu_time;
-        if (elapsed < 0.4) return -1; /* baseline not advanced */
+        if (elapsed < 0.4) { clear_cpu_core_pcts(); return -1; } /* no stale per-core */
         if (elapsed > 15.0) {
             vm_deallocate(mach_task_self_, (vm_address_t)prev_info,
                           (vm_size_t)prev_info_count * sizeof(integer_t));
@@ -556,3 +556,67 @@ void probe_cpu_on_wake(void) {
     prev_cpu_time = -1.0;
 #endif
 }
+
+/* Cache swap usage and the KERN_PROC_ALL process count for two seconds. */
+#if defined(__APPLE__)
+static int64_t swap_used_bytes = -1, swap_total_bytes = -1;
+static double last_swap_refresh = -1000.0;
+static void refresh_swap(double now) {
+    if (now - last_swap_refresh < 2.0) return;
+    last_swap_refresh = now;
+    struct xsw_usage usage;
+    size_t len = sizeof(usage);
+    memset(&usage, 0, sizeof(usage));
+    if (sysctlbyname("vm.swapusage", &usage, &len, NULL, 0) != 0 ||
+        len != sizeof(usage) ||
+        usage.xsu_total > (uint64_t)INT64_MAX ||
+        usage.xsu_used > usage.xsu_total) {
+        swap_used_bytes = swap_total_bytes = -1;
+        return;
+    }
+    swap_total_bytes = (int64_t)usage.xsu_total;
+    swap_used_bytes = (int64_t)usage.xsu_used;
+}
+int64_t probe_swap_used_bytes(void) {
+    refresh_swap(now_seconds());
+    return swap_used_bytes;
+}
+int64_t probe_swap_total_bytes(void) {
+    refresh_swap(now_seconds());
+    return swap_total_bytes;
+}
+
+static int64_t process_count = -1;
+static double last_process_refresh = -1000.0;
+static void *process_buf = NULL;
+static size_t process_buf_cap = 0;
+int64_t probe_process_count(void) {
+    double now = now_seconds();
+    if (now >= 0 && now - last_process_refresh < 2.0) return process_count;
+    last_process_refresh = now;
+    int mib[3] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL};
+    for (int attempt = 0; attempt < 2; attempt++) {
+        size_t len = 0;
+        if (sysctl(mib, 3, NULL, &len, NULL, 0) != 0 || len == 0) break;
+        /* Headroom: processes spawn between sizing and fetching. */
+        size_t want = len + len / 8 + sizeof(struct kinfo_proc);
+        if (want > process_buf_cap) {
+            void *grown = realloc(process_buf, want);
+            if (!grown) break;
+            process_buf = grown;
+            process_buf_cap = want;
+        }
+        len = process_buf_cap;
+        if (sysctl(mib, 3, process_buf, &len, NULL, 0) != 0) continue;
+        if (len % sizeof(struct kinfo_proc) != 0) break;
+        process_count = (int64_t)(len / sizeof(struct kinfo_proc));
+        return process_count;
+    }
+    process_count = -1;
+    return process_count;
+}
+#else
+int64_t probe_swap_used_bytes(void) { return -1; }
+int64_t probe_swap_total_bytes(void) { return -1; }
+int64_t probe_process_count(void) { return -1; }
+#endif

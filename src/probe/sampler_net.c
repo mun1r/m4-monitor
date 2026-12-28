@@ -31,6 +31,8 @@ static int64_t net_down = -1, net_up = -1, net_sess_down = -1, net_sess_up = -1;
 static char eth_name[32] = "", eth_ip[64] = "", wifi_name[32] = "", wifi_ip[64] = "";
 static int64_t eth_down = -1, eth_up = -1, eth_sess_down = -1, eth_sess_up = -1;
 static int64_t wifi_down = -1, wifi_up = -1, wifi_sess_down = -1, wifi_sess_up = -1;
+static int64_t eth_link_bps = -1, wifi_link_bps = -1;
+static void refresh_link_speeds(double now); /* defined per platform below */
 static double last_net_refresh = -1000.0, last_ip_refresh = -1000.0;
 static int64_t diag_net_ms = -1;
 static int64_t diag_classify_count = 0, diag_ip_count = 0;
@@ -161,9 +163,11 @@ static void publish_network(NetIface *ifaces, int n, double now) {
         if (e) {
             eth_down = e->rate_in; eth_up = e->rate_out;
             if (e->prev_in >= e->base_in)
-                eth_sess_down = clamp_i64(e->prev_in - e->base_in);
+                eth_sess_down = clamp_i64(probe_sat_add(e->fin_in,
+                    e->prev_in - e->base_in));
             if (e->prev_out >= e->base_out)
-                eth_sess_up = clamp_i64(e->prev_out - e->base_out);
+                eth_sess_up = clamp_i64(probe_sat_add(e->fin_out,
+                    e->prev_out - e->base_out));
         }
     }
     if (wifi_idx >= 0) {
@@ -172,9 +176,11 @@ static void publish_network(NetIface *ifaces, int n, double now) {
         if (e) {
             wifi_down = e->rate_in; wifi_up = e->rate_out;
             if (e->prev_in >= e->base_in)
-                wifi_sess_down = clamp_i64(e->prev_in - e->base_in);
+                wifi_sess_down = clamp_i64(probe_sat_add(e->fin_in,
+                    e->prev_in - e->base_in));
             if (e->prev_out >= e->base_out)
-                wifi_sess_up = clamp_i64(e->prev_out - e->base_out);
+                wifi_sess_up = clamp_i64(probe_sat_add(e->fin_out,
+                    e->prev_out - e->base_out));
         }
     }
     int ip_due = (now - last_ip_refresh >= 30.0) ||
@@ -188,6 +194,7 @@ static void publish_network(NetIface *ifaces, int n, double now) {
         diag_ip_count++;
         last_ip_refresh = now;
     }
+    refresh_link_speeds(now);
 }
 
 #if defined(__APPLE__)
@@ -234,12 +241,12 @@ static void classify_store(const char *name, int type, double now) {
     e->type = type;
     e->expiry = now + ttl;
 }
-static void classify_batch(double now) {
-    if (now - last_type_batch < 30.0) return;
+static int classify_batch(double now) {
+    if (now - last_type_batch < 30.0) return 0;
     last_type_batch = now;
     diag_classify_count++;
     CFArrayRef ifaces = SCNetworkInterfaceCopyAll();
-    if (!ifaces) return;
+    if (!ifaces) return 0;
     CFIndex count = CFArrayGetCount(ifaces);
     for (CFIndex i = 0; i < count; i++) {
         SCNetworkInterfaceRef iface =
@@ -256,6 +263,7 @@ static void classify_batch(double now) {
         classify_store(name, t, now);
     }
     CFRelease(ifaces);
+    return 1;
 }
 
 /* Interface name by index, revalidated every 60 s. if_indextoname()
@@ -289,6 +297,156 @@ static const char *cached_if_name(uint32_t index, double now) {
     e->expiry = now + 60.0;
     return e->name;
 }
+
+/* ---- Link speed (negotiated, not measured throughput) ----
+ * Ethernet: IOKit IOEthernetInterface matched by "BSD Name"; the
+ * controller (parent entry) publishes "IOLinkSpeed" (OSNumber, bit/s,
+ * IONetworkingFamily kIOLinkSpeed). Walk up a few parents because USB
+ * Ethernet publishes state on the driver level above the interface.
+ * Wi-Fi: CoreWLAN CWInterface.transmitRate (Mbps, Apple-documented;
+ * 0 when not associated) via the Objective-C runtime from C, the same
+ * pattern as Thermal State. CoreWLAN is linked on Darwin so
+ * CWWiFiClient is registered. Cadence: Ethernet 10 s, Wi-Fi 5 s, or
+ * immediately when the selected interface name changes. Any missing
+ * class/selector/property or implausible value reports -1 (honest --). */
+#include <IOKit/IOKitLib.h>
+#include <dlfcn.h>
+#include <objc/runtime.h>
+
+static double last_eth_link_refresh = -1000.0;
+static double last_wifi_link_refresh = -1000.0;
+static char eth_link_name[32] = "", wifi_link_name[32] = "";
+
+static int64_t read_link_speed_prop(io_registry_entry_t entry) {
+    CFTypeRef ref = IORegistryEntryCreateCFProperty(
+        entry, CFSTR("IOLinkSpeed"), kCFAllocatorDefault, 0);
+    if (!ref) return -1;
+    int64_t bps = -1;
+    if (CFGetTypeID(ref) == CFNumberGetTypeID()) {
+        int64_t v = 0;
+        if (CFNumberGetValue((CFNumberRef)ref, kCFNumberSInt64Type, &v) &&
+            v > 0 && v <= 400000000000LL)
+            bps = v;
+    }
+    CFRelease(ref);
+    return bps;
+}
+
+static int64_t ethernet_link_speed_bps(const char *bsd_name) {
+    CFMutableDictionaryRef matching = IOServiceMatching("IOEthernetInterface");
+    if (!matching) return -1;
+    io_iterator_t iter = 0;
+    if (IOServiceGetMatchingServices(MACH_PORT_NULL, matching, &iter) !=
+            KERN_SUCCESS || !iter)
+        return -1;
+    int64_t result = -1;
+    io_registry_entry_t entry = 0;
+    while (result < 0 && (entry = IOIteratorNext(iter)) != 0) {
+        char name[32] = "";
+        CFTypeRef ref = IORegistryEntryCreateCFProperty(
+            entry, CFSTR("BSD Name"), kCFAllocatorDefault, 0);
+        if (ref) {
+            if (CFGetTypeID(ref) == CFStringGetTypeID())
+                CFStringGetCString((CFStringRef)ref, name, sizeof(name),
+                                   kCFStringEncodingUTF8);
+            CFRelease(ref);
+        }
+        if (strcmp(name, bsd_name) == 0) {
+            io_registry_entry_t cur = entry;
+            IOObjectRetain(cur);
+            for (int depth = 0; depth < 4 && cur; depth++) {
+                result = read_link_speed_prop(cur);
+                if (result > 0) break;
+                io_registry_entry_t parent = 0;
+                kern_return_t kr = IORegistryEntryGetParentEntry(
+                    cur, kIOServicePlane, &parent);
+                IOObjectRelease(cur);
+                cur = (kr == KERN_SUCCESS) ? parent : 0;
+            }
+            if (cur) IOObjectRelease(cur);
+        }
+        IOObjectRelease(entry);
+    }
+    IOObjectRelease(iter);
+    return result;
+}
+
+typedef id (*NetMsgSendId)(id, SEL);
+typedef id (*NetMsgSendIdId)(id, SEL, id);
+typedef id (*NetMsgSendIdCStr)(id, SEL, const char *);
+typedef double (*NetMsgSendDouble)(id, SEL);
+static void *net_msg_send_raw(void) {
+    static void *raw = NULL;
+    if (!raw) raw = dlsym(RTLD_DEFAULT, "objc_msgSend");
+    return raw;
+}
+#define NET_MSG_SEND(type, name) \
+    static type name(void) { \
+        type fn = NULL; void *raw = net_msg_send_raw(); \
+        if (raw) memcpy(&fn, &raw, sizeof(fn)); \
+        return fn; \
+    }
+NET_MSG_SEND(NetMsgSendId, net_send_id)
+NET_MSG_SEND(NetMsgSendIdId, net_send_id_id)
+NET_MSG_SEND(NetMsgSendIdCStr, net_send_id_cstr)
+NET_MSG_SEND(NetMsgSendDouble, net_send_double)
+#undef NET_MSG_SEND
+
+static int64_t wifi_link_speed_bps(const char *bsd_name) {
+    Class client_cls = objc_getClass("CWWiFiClient");
+    Class string_cls = objc_getClass("NSString");
+    NetMsgSendId send_id = net_send_id();
+    NetMsgSendIdId send_id_id = net_send_id_id();
+    NetMsgSendIdCStr send_id_cstr = net_send_id_cstr();
+    NetMsgSendDouble send_double = net_send_double();
+    if (!client_cls || !string_cls || !send_id || !send_id_id ||
+        !send_id_cstr || !send_double)
+        return -1;
+    SEL shared_sel = sel_registerName("sharedWiFiClient");
+    SEL iface_sel = sel_registerName("interfaceWithName:");
+    SEL name_sel = sel_registerName("stringWithUTF8String:");
+    SEL rate_sel = sel_registerName("transmitRate");
+    if (!class_getClassMethod(client_cls, shared_sel) ||
+        !class_getClassMethod(string_cls, name_sel))
+        return -1;
+    id client = send_id((id)client_cls, shared_sel);
+    if (!client ||
+        !class_respondsToSelector(object_getClass(client), iface_sel))
+        return -1;
+    id name = send_id_cstr((id)string_cls, name_sel, bsd_name);
+    if (!name) return -1;
+    id iface = send_id_id(client, iface_sel, name);
+    if (!iface ||
+        !class_respondsToSelector(object_getClass(iface), rate_sel))
+        return -1;
+    double mbps = send_double(iface, rate_sel);
+    if (!(mbps > 0.0) || mbps > 100000.0) return -1; /* 0 = not associated */
+    return (int64_t)(mbps * 1000000.0 + 0.5);
+}
+
+static void refresh_link_speeds(double now) {
+    if (eth_name[0] == '\0') {
+        eth_link_bps = -1;
+        eth_link_name[0] = '\0';
+    } else if (strcmp(eth_link_name, eth_name) != 0 ||
+               now - last_eth_link_refresh >= 10.0) {
+        last_eth_link_refresh = now;
+        strncpy(eth_link_name, eth_name, sizeof(eth_link_name) - 1);
+        eth_link_name[sizeof(eth_link_name) - 1] = '\0';
+        eth_link_bps = ethernet_link_speed_bps(eth_name);
+    }
+    if (wifi_name[0] == '\0') {
+        wifi_link_bps = -1;
+        wifi_link_name[0] = '\0';
+    } else if (strcmp(wifi_link_name, wifi_name) != 0 ||
+               now - last_wifi_link_refresh >= 5.0) {
+        last_wifi_link_refresh = now;
+        strncpy(wifi_link_name, wifi_name, sizeof(wifi_link_name) - 1);
+        wifi_link_name[sizeof(wifi_link_name) - 1] = '\0';
+        wifi_link_bps = wifi_link_speed_bps(wifi_name);
+    }
+}
+
 static uint8_t *net_buf = NULL;
 static size_t net_buf_cap = 0;
 
@@ -369,10 +527,10 @@ int64_t probe_network_refresh(void) {
         return 0;
     }
     if (need_classify) {
-        classify_batch(now);
+        int batch_ran = classify_batch(now);
         for (int i = 0; i < n; i++) {
             ifaces[i].type = classify_lookup(ifaces[i].name, now);
-            if (ifaces[i].type == 0) {
+            if (ifaces[i].type == 0 && batch_ran) {
                 /* Absent from the SC list: negative-cache as other for
                  * 60 s instead of retriggering a batch every tick. */
                 ifaces[i].type = 3;
@@ -386,6 +544,10 @@ int64_t probe_network_refresh(void) {
     return net_available ? 1 : 0;
 }
 #else
+static void refresh_link_speeds(double now) {
+    (void)now;
+    eth_link_bps = wifi_link_bps = -1;
+}
 int64_t probe_network_refresh(void) {
     double now = now_seconds();
     if (now < 0) return 0;
@@ -442,6 +604,8 @@ int64_t probe_net_up_bps(void) { return net_up; }
 int64_t probe_net_session_down_bytes(void) { return net_sess_down; }
 int64_t probe_net_session_up_bytes(void) { return net_sess_up; }
 int64_t probe_eth_down_bps(void) { return eth_down; }
+int64_t probe_eth_link_speed_bps(void) { return eth_link_bps; }
+int64_t probe_wifi_link_speed_bps(void) { return wifi_link_bps; }
 int64_t probe_eth_up_bps(void) { return eth_up; }
 int64_t probe_eth_session_down_bytes(void) { return eth_sess_down; }
 int64_t probe_eth_session_up_bytes(void) { return eth_sess_up; }
@@ -469,11 +633,15 @@ void probe_net_on_wake(void) {
     net_state.rebase_next = 1;
     net_down = net_up = -1;
     eth_down = eth_up = wifi_down = wifi_up = -1;
+    eth_link_bps = wifi_link_bps = -1;
     last_net_refresh = -1000.0;
     last_ip_refresh = -1000.0;
 #if defined(__APPLE__)
     name_cache_count = 0;
     type_cache_count = 0;
     last_type_batch = -1000.0;
+    last_eth_link_refresh = -1000.0;
+    last_wifi_link_refresh = -1000.0;
+    eth_link_name[0] = wifi_link_name[0] = '\0';
 #endif
 }

@@ -451,6 +451,8 @@ static uint32_t core_hex(uint8_t k) { return k == CORE_E ? INK_ECORE : INK_CPU; 
 /* ---- Full-mode panel builders ---- */
 static void build_cpu(Panel *p, const TuiState *s, bool detailed, bool tall, int64_t inner_w) {
     panel_init(p, "CPU", "", INK_CPU);
+    if (s->snap.processes >= 0)
+        snprintf(p->note, sizeof(p->note), "%" PRId64 " processes", s->snap.processes);
     char b1[32], b2[32], b3[32], b4[32], b5[32], b6[32], suffix[128];
     pad_left(format_percent_x10(s->snap.cpu_x10, b1, sizeof(b1)), 5, b2, sizeof(b2));
     if (s->snap.p_cores > 0 || s->snap.e_cores > 0) {
@@ -551,6 +553,8 @@ static void build_gpu(Panel *p, const TuiState *s, bool detailed, int64_t inner_
 
 static void build_memory(Panel *p, const TuiState *s, bool detailed, int64_t inner_w) {
     panel_init(p, "Memory", "", INK_MEM);
+    if (s->snap.memory_pressure >= 0)
+        snprintf(p->note, sizeof(p->note), "pressure %s", format_memory_pressure(s->snap.memory_pressure));
     int64_t pm = permille_of(s->snap.mem_used, s->snap.total_memory);
     char b1[32], b2[32], val[80];
     snprintf(val, sizeof(val), "%s / %s",
@@ -571,6 +575,8 @@ static void build_memory(Panel *p, const TuiState *s, bool detailed, int64_t inn
         if (l2) {
             line_append_kv(l2, s, "cache ", format_bytes(s->snap.mem_cache, b1, sizeof(b1)), false, 0, false);
             line_append_kv(l2, s, "  free ", format_bytes(s->snap.mem_free, b1, sizeof(b1)), false, 0, false);
+            if (s->snap.swap_used >= 0)
+                line_append_kv(l2, s, "  swap ", format_bytes(s->snap.swap_used, b1, sizeof(b1)), false, 0, false);
         }
     }
 }
@@ -645,6 +651,10 @@ static void build_network(Panel *p, const TuiState *s, bool detailed, int64_t in
     const char *dn = s->ascii ? "v" : "↓";
     const char *up_s = s->ascii ? "^" : "↑";
     char b1[32], b2[32], tmp[32];
+    if (s->snap.eth_link_bps > 0 || s->snap.wifi_link_bps > 0)
+        snprintf(p->note, sizeof(p->note), "Eth %.20s  Wi-Fi %.20s",
+                 format_link_speed(s->snap.eth_link_bps, b1, sizeof(b1)),
+                 format_link_speed(s->snap.wifi_link_bps, b2, sizeof(b2)));
 
     Line *l1 = panel_add_line(p, inner_w);
     if (l1) {
@@ -770,6 +780,8 @@ static void build_disk(Panel *p, const TuiState *s, bool detailed, int64_t inner
 
 static void build_thermal(Panel *p, const TuiState *s, bool detailed, int64_t inner_w) {
     panel_init(p, "Thermal", s->ascii ? "scale 0-100 C" : "scale 0–100 °C", INK_THERM);
+    if (s->snap.thermal_state >= 0)
+        snprintf(p->note, sizeof(p->note), "%s  scale 0-100 C", format_thermal_state(s->snap.thermal_state));
     int64_t bw = inner_w > 25 ? inner_w - 25 : 8;
     char b1[32], b2[32], fan[48];
     panel_add_bar_line(p, s, "P-Core  ", s->snap.temp_p, temp_hex(s->snap.temp_p),
@@ -795,6 +807,9 @@ static void build_thermal(Panel *p, const TuiState *s, bool detailed, int64_t in
 
 static void build_power(Panel *p, const TuiState *s, bool detailed, int64_t inner_w) {
     panel_init(p, "Power", "bars: share of SoC", INK_POWER);
+    if (s->snap.low_power_mode >= 0 && inner_w >= 48)
+        snprintf(p->note, sizeof(p->note), "bars: share of SoC  low power %s",
+                 format_low_power_mode(s->snap.low_power_mode));
     char b1[32];
     Line *l1 = panel_add_line(p, inner_w);
     if (l1) {

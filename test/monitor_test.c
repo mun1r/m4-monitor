@@ -28,6 +28,11 @@ static void test_formatters(void) {
     assert(strcmp(format_tb_x100(512, b, sizeof(b)), "5.12 TB") == 0);
     assert(strcmp(uptime_str(90061, b, sizeof(b)), "1d 1h 1m") == 0);
     assert(strcmp(format_loadavg(186, 168, 166, b, sizeof(b)), "1.86 1.68 1.66") == 0);
+    assert(strcmp(format_link_speed(-1, b, sizeof(b)), "--") == 0);
+    assert(strcmp(format_link_speed(1000000000LL, b, sizeof(b)), "1 Gbps") == 0);
+    assert(strcmp(format_link_speed(2500000000LL, b, sizeof(b)), "2.5 Gbps") == 0);
+    assert(strcmp(format_link_speed(866000000LL, b, sizeof(b)), "866 Mbps") == 0);
+    assert(strcmp(format_link_speed(100000000LL, b, sizeof(b)), "100 Mbps") == 0);
 }
 
 static void test_bars_and_sparklines(void) {
@@ -415,11 +420,24 @@ static void test_high_load_no_dangling_and_fit(void) {
     assert(contains(plain, "wear 0%"));
     assert(!contains(plain, "used 0%"));
 
+    s.snap.processes = 812;
+    s.snap.memory_pressure = 2;
+    s.snap.swap_used = 1073741824LL;
+    s.snap.eth_link_bps = 1000000000LL;
+    s.snap.wifi_link_bps = 866000000;
+    s.snap.thermal_state = 1;
+    s.snap.low_power_mode = 1;
     s.snap.soc_dcs = 250;
     sb_init(&sb, fbuf, sizeof(fbuf));
     render_frame(&s, 120, 30, &sb);
     strip_ansi(sb.data, plain, sizeof(plain));
     assert(contains(plain, "DCS    "));
+    assert(contains(plain, "812 processes"));
+    assert(contains(plain, "pressure Warning"));
+    assert(contains(plain, "swap 1.0 GiB"));
+    assert(contains(plain, "Eth 1 Gbps  Wi-Fi 866 Mbps"));
+    assert(contains(plain, "Fair  scale"));
+    assert(contains(plain, "low power On"));
 
     /* Light theme must not emit dark INK_TEXT (#d5dcf5) escape */
     s.light_theme = true;
@@ -439,6 +457,39 @@ static void test_json_nulls_and_version(void) {
     assert(contains(sb.data, "\"logical_cpus\":null"));
     assert(contains(sb.data, "\"uptime_seconds\":null"));
     assert(contains(sb.data, "\"memory_total_bytes\":null"));
+    assert(contains(sb.data, "\"thermal_state\":null"));
+    assert(contains(sb.data, "\"low_power_mode\":null"));
+    assert(contains(sb.data, "\"memory_pressure\":null"));
+    assert(contains(sb.data, "\"memory_pressure_level\":null"));
+    assert(contains(sb.data, "\"processes\":null"));
+    assert(contains(sb.data, "\"swap_used_bytes\":null"));
+    assert(contains(sb.data, "\"swap_total_bytes\":null"));
+    assert(contains(sb.data, "\"link_speed_bps\":null"));
+    s.thermal_state = 1; s.low_power_mode = 1; s.memory_pressure = 4;
+    s.processes = 812; s.swap_used = 1073741824LL; s.swap_total = 2147483648LL;
+    snprintf(s.eth_name, sizeof(s.eth_name), "en0");
+    snprintf(s.wifi_name, sizeof(s.wifi_name), "en1");
+    s.eth_link_bps = 1000000000LL; s.wifi_link_bps = 866000000LL;
+    sb_init(&sb, buf, sizeof(buf));
+    snapshot_json(&s, &sb);
+    assert(contains(sb.data, "\"thermal_state\":\"Fair\""));
+    assert(contains(sb.data, "\"low_power_mode\":true"));
+    assert(contains(sb.data, "\"memory_pressure\":\"Critical\""));
+    assert(contains(sb.data, "\"memory_pressure_level\":4"));
+    assert(contains(sb.data, "\"processes\":812"));
+    assert(contains(sb.data, "\"swap_used_bytes\":1073741824"));
+    assert(contains(sb.data, "\"swap_total_bytes\":2147483648"));
+    assert(contains(sb.data, "\"link_speed_bps\":1000000000"));
+    assert(contains(sb.data, "\"link_speed_bps\":866000000"));
+    sb_init(&sb, buf, sizeof(buf));
+    snapshot_text(&s, &sb);
+    assert(contains(sb.data, "thermal_state: Fair"));
+    assert(contains(sb.data, "low_power_mode: On"));
+    assert(contains(sb.data, "memory_pressure: Critical (4)"));
+    assert(contains(sb.data, "processes: 812"));
+    assert(contains(sb.data, "swap_used: 1.0 GiB / 2.0 GiB"));
+    assert(contains(sb.data, "link_speed 1 Gbps"));
+    assert(contains(sb.data, "link_speed 866 Mbps"));
     assert(strcmp(version_text(), "m4-monitor " M4_MONITOR_VERSION " (C11)\n") == 0);
 }
 

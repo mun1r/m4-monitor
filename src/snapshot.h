@@ -54,6 +54,10 @@ typedef struct {
     int64_t mem_compressed;
     int64_t mem_cache;
     int64_t mem_free;
+    int64_t memory_pressure; /* kern.memorystatus_vm_pressure_level: 1/2/4, -1 n/a */
+    int64_t swap_used; /* vm.swapusage xsu_used, -1 n/a */
+    int64_t swap_total; /* vm.swapusage xsu_total, -1 n/a */
+    int64_t processes; /* KERN_PROC_ALL count, -1 n/a */
     int64_t net_down;
     int64_t net_up;
     int64_t net_sess_down;
@@ -64,12 +68,14 @@ typedef struct {
     int64_t eth_up;
     int64_t eth_sess_down;
     int64_t eth_sess_up;
+    int64_t eth_link_bps; /* negotiated link speed, -1 n/a */
     char wifi_name[65];
     char wifi_ip[65];
     int64_t wifi_down;
     int64_t wifi_up;
     int64_t wifi_sess_down;
     int64_t wifi_sess_up;
+    int64_t wifi_link_bps; /* CoreWLAN transmit rate, -1 n/a */
     int64_t disk_read;
     int64_t disk_write;
     int64_t disk_sess_read;
@@ -87,6 +93,8 @@ typedef struct {
     int64_t fan_max;
     int64_t power_system;
     int64_t power_adapter;
+    int64_t thermal_state; /* NSProcessInfoThermalState 0..3, -1 n/a */
+    int64_t low_power_mode; /* 1 on, 0 off, -1 n/a */
     int64_t soc_cpu;
     int64_t soc_gpu;
     int64_t soc_ane;
@@ -134,6 +142,10 @@ const char *format_x100(int64_t x100, char *buf, size_t cap);
 const char *format_loadavg(int64_t l1, int64_t l5, int64_t l15, char *buf, size_t cap);
 const char *format_temp_x10(int64_t x10, bool ascii, char *buf, size_t cap);
 const char *format_watts_mw(int64_t mw, char *buf, size_t cap);
+const char *format_thermal_state(int64_t state); /* Nominal/Fair/Serious/Critical or -- */
+const char *format_low_power_mode(int64_t on); /* On/Off or -- */
+const char *format_memory_pressure(int64_t level); /* Normal/Warning/Critical or -- */
+const char *format_link_speed(int64_t bps, char *buf, size_t cap); /* decimal Gbps/Mbps or -- */
 const char *format_tb_x100(int64_t x100, char *buf, size_t cap);
 const char *uptime_str(int64_t seconds, char *buf, size_t cap);
 

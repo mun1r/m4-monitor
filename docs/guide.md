@@ -24,6 +24,8 @@ Use `--theme light` or `--theme dark` to override automatic detection. SSH sessi
 
 ## Interpret the readings
 
+- **Full view.** When supported and space permits, the existing panels also show process count, memory pressure, swap usage, link speeds, thermal state and Low Power Mode. Use `--snapshot` or `--json` for the full readings. Compact mode keeps its original layout.
+- **Network units.** Ethernet link speed and Wi-Fi transmit rate are in bits per second (`link_speed_bps` in JSON). Traffic rates use bytes per second. The link rate does not measure actual throughput.
 - **Timing.** The dashboard polls every 2 seconds by default (1–10 seconds). Thermal, fan and power readings have a minimum refresh interval of 6 seconds, SMART 60 seconds. A poll must reach the threshold before the reading changes. Graph labels estimate the window from its width and current interval. Startup, pauses and interval changes can affect the actual span.
 - **Availability.** Hardware and OS support vary. Linux lacks the Apple sensor backends. Missing measurements generally appear as `--` in the terminal and `null` in JSON. AppleCLPC power breakdowns require the macOS 27 report IDs.
 - **Memory and disk.** On macOS, used memory includes app, wired and compressed memory. Used storage equals total minus available space and includes APFS purgeable space, so it can differ from Finder.
