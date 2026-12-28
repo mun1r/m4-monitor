@@ -1,4 +1,7 @@
-/* AppleSMC read-only fan tachometers. No target speeds or fan controls. */
+/* AppleSMC read-only fan tachometers (no target speeds or fan controls).
+ * Uses undocumented AppleSMC user-client selector 2, 80-byte key data struct,
+ * command 9 (GetKeyInfo) / 5 (ReadKey), and keys FNum / F<i>Ac / F<i>Mx.
+ * Readings >= 20000 RPM are rejected as sensor sanity ceiling. */
 #include "sampler.h"
 #include "sampler_internal.h"
 #include <math.h>
@@ -94,7 +97,7 @@ void probe_fan_on_wake(void) {
 }
 
 FanReading probe_fan(void) {
-    double now = probe_now_seconds();
+    double now = probe_continuous_seconds();
     if (now < 0) return (FanReading){-1, -1};
     if (now - last_refresh < 6) return fan;
     last_refresh = now;
@@ -103,18 +106,22 @@ FanReading probe_fan(void) {
     if (!smc_open()) return fan;
     double count = read_key("FNum");
     if (count >= 1 && count <= 10 && count == floor(count)) {
-        /* Select the fastest readable fan and its own maximum. */
+        /* Select the fastest readable fan and its own maximum.
+         * On equal RPM, prefer a fan whose maximum is readable. */
         double best = -1;
         char key[] = "F0Ac";
         for (int i = 0; i < count; i++) {
             key[1] = (char)('0' + i);
             double rpm = read_key(key);
-            if (rpm < 0 || rpm >= 20000 || rpm <= best) continue;
-            best = rpm;
-            fan.rpm = (int64_t)(rpm + 0.5);
+            if (rpm < 0 || rpm >= 20000 || rpm < best) continue;
+            if (rpm == best && fan.max > 0) continue;
             char max_key[4] = {'F', key[1], 'M', 'x'};
             double max = read_key(max_key);
-            fan.max = max > 0 && max < 20000 ? (int64_t)(max + 0.5) : -1;
+            int64_t max_rpm = max > 0 && max < 20000 ? (int64_t)(max + 0.5) : -1;
+            if (rpm == best && max_rpm <= 0) continue;
+            best = rpm;
+            fan.rpm = (int64_t)(rpm + 0.5);
+            fan.max = max_rpm;
         }
     }
     if (fan.rpm < 0) smc_close();

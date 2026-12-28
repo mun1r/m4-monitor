@@ -7,3 +7,9 @@ definitions verified for MiniMonitor on a Mac mini M4 (same author).
 
 The monitor uses C11 and a small Objective-C bridge for macOS frameworks.
 No external third-party runtime dependencies are required.
+
+Undocumented macOS interfaces used (read-only, may vary across OS/hardware):
+- src/probe/sampler_fan.c: AppleSMC user-client selector 2 and FNum/F<i>Ac/F<i>Mx keys.
+- src/probe/sampler_gpu.c: IOAccelerator PerformanceStatistics utilization keys.
+- src/probe/sampler_disk.c: IONVMeSMARTInterface COM UUIDs (512-byte NVMe SMART log).
+- src/probe/sampler_cpu_mem.c: IODeviceTree:/cpus logical-cpu-id/cluster-type (graceful fallback).

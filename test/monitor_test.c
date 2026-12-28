@@ -196,12 +196,13 @@ static void test_render_frame_smoke(void) {
     assert(contains(sb.data, "M4 Monitor"));
     assert(contains(sb.data, "load 1.86 1.68 1.66"));
     assert(contains(sb.data, "Total "));
-    assert(contains(sb.data, "I/O  read "));
+    assert(contains(sb.data, "Read    "));
     assert(contains(sb.data, "Storage "));
     assert(contains(sb.data, "Life "));
-    assert(contains(sb.data, "wear "));
+    assert(contains(sb.data, "Wear "));
     assert(!contains(sb.data, "used --"));
     assert(contains(sb.data, "GPU"));
+    assert(contains(sb.data, "SYSTEM"));
     assert(contains(sb.data, "Thermal "));
     assert(contains(sb.data, "compact"));
     assert(contains(sb.data, "refresh 2s"));
@@ -217,15 +218,15 @@ static void test_render_frame_smoke(void) {
     sb_init(&sb, fbuf, sizeof(fbuf));
     render_frame(&s, 80, 14, &sb);
     assert(contains(sb.data, "M4 Monitor"));
-    assert(contains(sb.data, "CPU   "));
-    assert(contains(sb.data, "Memory"));
-    assert(contains(sb.data, "Network"));
-    assert(contains(sb.data, "Disk"));
-    assert(contains(sb.data, "Thermal"));
+    assert(contains(sb.data, "CPU     "));
+    assert(contains(sb.data, "Memory  "));
+    assert(contains(sb.data, "Network "));
+    assert(contains(sb.data, "Disk    "));
+    assert(contains(sb.data, "System  "));
+    assert(contains(sb.data, "Fan     "));
     assert(!contains(sb.data, "╭"));
     assert(contains(sb.data, "────"));
-    assert(contains(sb.data, "Power "));
-    assert(contains(sb.data, "SMART "));
+    assert(contains(sb.data, "SMART   "));
     assert(contains(sb.data, "· Life "));
     assert(contains(sb.data, "written"));
     assert(!contains(sb.data, "wear "));
@@ -273,7 +274,7 @@ static void test_layout_fit_and_toggle(void) {
     assert(s.force_full == true && s.compact == false);
     sb_init(&sb, fbuf, sizeof(fbuf));
     render_frame(&s, 80, 24, &sb);
-    assert(contains(sb.data, "Memory"));
+    assert(contains(sb.data, "MEMORY"));
     assert(handle_key_byte(&s, 'c') == KEY_REDRAW);
     assert(s.force_full == false && s.compact == false);
     assert(handle_key_byte(&s, 'c') == KEY_REDRAW);
@@ -320,7 +321,7 @@ static void assert_clean_fit(TuiState *s, int64_t w, int64_t h) {
     assert(max_line_cols(sb.data) <= w);
     strip_ansi(sb.data, plain, sizeof(plain));
     /* Aligned fields may contain padding. Reject labels with no value. */
-    const char *labels[] = {"write ", "wired ", "↑ "};
+    const char *labels[] = {"write ", "Write ", "wired ", "Wired ", "↑ "};
     for (size_t i = 0; i < sizeof(labels) / sizeof(labels[0]); i++) {
         const char *pos = plain;
         while ((pos = strstr(pos, labels[i]))) {
@@ -389,7 +390,6 @@ static void test_high_load_no_dangling_and_fit(void) {
     /* Both layouts must preserve SMART status without relying on color. */
     for (int compact = 0; compact <= 1; compact++) {
         s.compact = compact;
-        const char *prefix = compact ? "SMART   " : "SMART ";
         const char *labels[] = { "--", "WARNING", "OK" };
         for (int status = -1; status <= 1; status++) {
             s.snap.smart_status_ok = status;
@@ -397,7 +397,7 @@ static void test_high_load_no_dangling_and_fit(void) {
             render_frame(&s, 120, 30, &sb);
             strip_ansi(sb.data, plain, sizeof(plain));
             char expected[32];
-            snprintf(expected, sizeof(expected), "%s%s", prefix, labels[status + 1]);
+            snprintf(expected, sizeof(expected), "SMART   %s", labels[status + 1]);
             assert(contains(plain, expected));
         }
     }
@@ -405,14 +405,14 @@ static void test_high_load_no_dangling_and_fit(void) {
     sb_init(&sb, fbuf, sizeof(fbuf));
     render_frame(&s, 120, 30, &sb);
     strip_ansi(sb.data, plain, sizeof(plain));
-    assert(contains(plain, "Fan "));
+    assert(contains(plain, "Fan     "));
     assert(contains(plain, "comp 2.6 GiB"));
 
     s.compact = false;
     sb_init(&sb, fbuf, sizeof(fbuf));
     render_frame(&s, 120, 30, &sb);
     strip_ansi(sb.data, plain, sizeof(plain));
-    assert(contains(plain, "wear 0%"));
+    assert(contains(plain, "Wear 0%"));
     assert(!contains(plain, "used 0%"));
 
     s.snap.gpu = (GpuUsage){950, 880, 721};
@@ -428,15 +428,17 @@ static void test_high_load_no_dangling_and_fit(void) {
     render_frame(&s, 120, 30, &sb);
     strip_ansi(sb.data, plain, sizeof(plain));
     assert(!contains(plain, "SoC"));
-    assert(contains(plain, "Renderer") && contains(plain, "Tiler"));
-    assert(contains(plain, "Fan 1010 / 4900 RPM"));
-    assert(contains(plain, "812 processes"));
+    assert(contains(plain, "Render  ") && contains(plain, "Tiler   "));
+    assert(contains(plain, "1010 / 4900 RPM"));
+    assert(contains(plain, "812 procs"));
     assert(contains(plain, "pressure Warning"));
-    assert(contains(plain, "swap 1.0 GiB"));
-    assert(contains(plain, "Eth 1 Gbps  Wi-Fi 866 Mbps"));
+    assert(contains(plain, "[MEM WARNING]"));
+    assert(contains(plain, "[THERMAL FAIR]"));
+    assert(contains(plain, "Swap 1.0 GiB"));
+    assert(contains(plain, "Eth 1 Gbps · Wi-Fi 866 Mbps"));
     assert(contains(plain, "Thermal Fair"));
-    assert(contains(plain, "low power On"));
-    assert(contains(plain, "Performance"));
+    assert(contains(plain, "Low Power On"));
+    assert(contains(plain, "P-Core  "));
     assert(contains(plain, "Wi-Fi"));
     assert_clean_fit(&s, 100, 30);
     assert_clean_fit(&s, 120, 30);
@@ -454,7 +456,7 @@ static void test_high_load_no_dangling_and_fit(void) {
     render_frame(&s, 80, 14, &sb);
     strip_ansi(sb.data, plain, sizeof(plain));
     assert(contains(plain, "R:88.0% T:72.1%"));
-    assert(contains(plain, "Fan 1010 / 4900 RPM"));
+    assert(contains(plain, "1010 / 4900 RPM"));
     sb_init(&sb, fbuf, sizeof(fbuf));
     render_frame(&s, 40, 12, &sb);
     strip_ansi(sb.data, plain, sizeof(plain));
@@ -577,9 +579,9 @@ static void test_system_metrics(void) {
     render_frame(&state, 120, 30, &out);
     strip_ansi(buf, plain, sizeof(plain));
     assert(contains(plain, "Apple M4"));
-    assert(contains(plain, "RSSI -52 dBm"));
-    assert(contains(plain, "pageouts 0"));
-    assert(contains(plain, "swap 0 B / 1.0 GiB"));
+    assert(contains(plain, "-52 dBm"));
+    assert(contains(plain, "Pageouts 0"));
+    assert(contains(plain, "Swap 0 B / 1.0 GiB"));
     assert(contains(plain, "Rated 67 W"));
     for (int width = 40; width <= 140; width += 10) {
         assert_clean_fit(&state, width, 30);
@@ -662,13 +664,14 @@ static void test_live_contracts(void) {
     sb_init(&out, buf, sizeof(buf));
     render_frame(&s, 120, 30, &out);
     assert(contains(buf, "11s "));
-    assert(contains(buf, "\x1b[38;2;187;154;247m"));
+    assert(!contains(buf, "\x1b[38;2;187;154;247m"));
     assert(contains(buf, "\x1b[38;2;122;162;247m"));
     s.compact = true;
     s.snap.memory_pressure = 4;
     sb_init(&out, buf, sizeof(buf));
     render_frame(&s, 80, 14, &out);
     assert(contains(buf, "Critical"));
+    assert(contains(buf, "[MEM CRITICAL]"));
     assert(contains(buf, "\x1b[38;2;247;118;142m"));
 }
 
