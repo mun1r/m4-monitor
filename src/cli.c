@@ -13,7 +13,7 @@ const char *help_text(void) {
            "Usage: m4-monitor [options]\n\n"
            "Without options: open TUI (q/Q/Ctrl-C quit, c compact/full, Space/p pause, +/- interval).\n\n"
            "Options:\n"
-           "  --compact, -c           compact 1-card TUI mode (ideal for split panes)\n"
+           "  --compact, -c           compact dashboard (ideal for split panes)\n"
            "  --snapshot              one-shot plain-text snapshot, then exit\n"
            "  --json                  one-shot JSON snapshot, then exit\n"
            "  --interval <1..10>      TUI refresh interval in seconds (default 2)\n"

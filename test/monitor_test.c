@@ -206,7 +206,7 @@ static void test_render_frame_smoke(void) {
     assert(contains(sb.data, "SoC Die "));
     assert(contains(sb.data, "scale 0–100 °C"));
     assert(contains(sb.data, "bars: share of SoC"));
-    assert(contains(sb.data, "4m42s "));
+    assert(contains(sb.data, "4m48s "));
     assert(contains(sb.data, "compact"));
     assert(contains(sb.data, "refresh 2s · therm/power >=6s"));
     assert(count_lines(sb.data) <= 30);
@@ -229,6 +229,8 @@ static void test_render_frame_smoke(void) {
     assert(contains(sb.data, "Disk"));
     assert(contains(sb.data, "Thermal"));
     assert(contains(sb.data, "· GPU "));
+    assert(!contains(sb.data, "╭"));
+    assert(contains(sb.data, "────"));
     assert(contains(sb.data, "Power "));
     assert(contains(sb.data, "SMART "));
     assert(contains(sb.data, "· Life "));
@@ -236,6 +238,15 @@ static void test_render_frame_smoke(void) {
     assert(!contains(sb.data, "wear "));
     assert(!contains(sb.data, "°C"));
     assert(contains(sb.data, "full"));
+
+    s.snap.smart_status_ok = 0;
+    s.ascii = true;
+    s.color = false;
+    sb_init(&sb, fbuf, sizeof(fbuf));
+    render_frame(&s, 80, 9, &sb);
+    assert(contains(sb.data, "[SMART WARNING]"));
+    assert(count_lines(sb.data) <= 9);
+    assert(!contains(sb.data, "─"));
 }
 
 static void test_layout_fit_and_toggle(void) {
@@ -438,6 +449,14 @@ static void test_high_load_no_dangling_and_fit(void) {
     assert(contains(plain, "Eth 1 Gbps  Wi-Fi 866 Mbps"));
     assert(contains(plain, "Fair  scale"));
     assert(contains(plain, "low power On"));
+    assert(contains(plain, "Thermal*"));
+    assert(contains(plain, "SoC*"));
+    assert(contains(plain, "Performance"));
+    assert(contains(plain, "Renderer"));
+    assert(contains(plain, "Wi-Fi"));
+    assert(contains(plain, "Fan "));
+    assert_clean_fit(&s, 100, 30);
+    assert_clean_fit(&s, 120, 30);
 
     /* Light theme must not emit dark INK_TEXT (#d5dcf5) escape */
     s.light_theme = true;
@@ -525,8 +544,10 @@ static void test_frame_diff_and_height_fit(void) {
     sb_init(&sb, f1, sizeof(f1));
     render_frame(&s, 120, 31, &sb);
     size_t len1 = sb.len;
-    /* Right panel borders must reset SGR and re-emit INK_BORDER (no style bleed). */
-    assert(contains(f1, "\x1b[0m\x1b[38;2;110;121;163m │"));
+    /* The two columns must not inherit each other's styling. */
+    assert(contains(f1, "\x1b[0m    \x1b["));
+    assert(!contains(f1, "│"));
+    assert(!contains(f1, "╭"));
     /* Identical frame diffs to just the sync wrapper. */
     size_t dlen = frame_diff(f1, len1, f1, len1, dbuf, sizeof(dbuf));
     assert(dlen > 0 && dlen < 32);
