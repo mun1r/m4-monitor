@@ -585,6 +585,8 @@ void probe_net_on_wake(void) {
     last_net_refresh = -1000.0;
     last_ip_refresh = -1000.0;
 #if defined(__APPLE__)
+    primary_iface_expiry = -1000.0;
+    primary_iface[0] = '\0';
     name_cache_count = 0;
     type_cache_count = 0;
     last_type_batch = -1000.0;

@@ -88,7 +88,7 @@ typedef struct {
     int count;
     int source;
 } TempSmoother;
-static TempSmoother smooth_p, smooth_e, smooth_gpu;
+static TempSmoother smooth_p;
 
 static double temp_smooth(TempSmoother *s, double raw, int source,
                           double now, double window) {
@@ -872,15 +872,13 @@ static int thermal_refresh_inner(double now) {
     else if (smc_group_reading(G_E_MID, 1, &v)) src = 2;
     else if (smc_group_reading(G_E_REP, 1, &v)) src = 3;
     else src = 0;
-    if (src) temp_e_x10 = x10_of(temp_smooth(&smooth_e, v, src, now, 5.0));
-    else memset(&smooth_e, 0, sizeof(smooth_e));
+    if (src) temp_e_x10 = x10_of(v);
     /* GPU hotspot: max tier (sentinels filtered) -> representative. */
     temp_gpu_x10 = -1;
     if (smc_group_reading(G_GPU_HOT, 0, &v)) src = 1;
     else if (smc_group_reading(G_GPU_REP, 1, &v)) src = 2;
     else src = 0;
-    if (src) temp_gpu_x10 = x10_of(temp_smooth(&smooth_gpu, v, src, now, 5.0));
-    else memset(&smooth_gpu, 0, sizeof(smooth_gpu));
+    if (src) temp_gpu_x10 = x10_of(v);
     /* SoC die: IOHID PMU median -> SMC TPD median. PMU2 separate. */
     temp_soc_x10 = hid_group_reading(pmu_services, pmu_count, 7, &v) ||
                            smc_group_reading(G_SOC_SMC, 1, &v)
@@ -975,8 +973,6 @@ void probe_thermal_on_wake(void) {
     fan_count_cached = -1;
     last_smc_setup = -1000.0;
     memset(&smooth_p, 0, sizeof(smooth_p));
-    memset(&smooth_e, 0, sizeof(smooth_e));
-    memset(&smooth_gpu, 0, sizeof(smooth_gpu));
 
     hid_teardown();
     last_hid_setup = -1000.0;

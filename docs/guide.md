@@ -30,6 +30,7 @@ Use `--theme light` or `--theme dark` to override automatic detection. SSH sessi
 - **Timing.** The dashboard polls every 2 seconds by default (1–10 seconds). Thermal, fan and power readings have a minimum refresh interval of 6 seconds, SMART 60 seconds. A poll must reach the threshold before the reading changes. Graph labels estimate the window from its width and current interval. Startup, pauses and interval changes can affect the actual span.
 - **Availability.** Hardware and OS support vary. Linux lacks the Apple sensor backends. Missing measurements generally appear as `--` in the terminal and `null` in JSON. AppleCLPC power breakdowns require the macOS 27 report IDs.
 - **Memory and disk.** On macOS, used memory includes app, wired and compressed memory. Used storage equals total minus available space and includes APFS purgeable space, so it can differ from Finder.
+- **Units.** RAM, storage, network, and disk I/O use binary units (`KiB`/`MiB`/`GiB`, base 1024); NVMe SMART lifetime read/written uses SI decimal `TB` (`512,000 B` data units / `1e12`), matching vendor TBW ratings and `smartctl`.
 - **Network and disk rates.** Rates need two readings. Long sampling gaps and sleep can reset the baseline. Network totals can be unavailable when an interface cannot be identified.
 - **Diagnostics.** Use `--diag` to inspect sampler timings. Combine isolation flags to narrow down a slow sampler. Both `--tui-no-disk` and `--tui-no-gpu` also disable SMART. See `--help` for all flags.
 

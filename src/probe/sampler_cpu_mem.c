@@ -402,7 +402,7 @@ int64_t probe_cpu_percent_x10(void) {
     if (now < 0) return -1;
     if (have_prev && prev_cpu_time >= 0) {
         double elapsed = now - prev_cpu_time;
-        if (elapsed < 0.4) return -1;
+        if (elapsed < 0.4) { clear_cpu_core_pcts(); return -1; }
         if (elapsed > 15.0) have_prev = false;
     }
     uint64_t busy = 0, total = 0;

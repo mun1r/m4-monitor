@@ -16,10 +16,13 @@ static void test_formatters(void) {
     assert(strcmp(format_bytes(-1, b, sizeof(b)), "--") == 0);
     assert(strcmp(format_bytes(542, b, sizeof(b)), "542 B") == 0);
     assert(strcmp(format_bytes(1536, b, sizeof(b)), "1.5 KiB") == 0);
+    assert(strcmp(format_bytes(1048575, b, sizeof(b)), "1.0 MiB") == 0);
+    assert(strcmp(format_bytes(1073741823, b, sizeof(b)), "1.0 GiB") == 0);
     assert(strcmp(format_bytes(1099511627776LL, b, sizeof(b)), "1.0 TiB") == 0);
     assert(strcmp(format_rate(542, b, sizeof(b)), "542 B/s") == 0);
     assert(strcmp(format_rate(1536, b, sizeof(b)), "1.5 KiB/s") == 0);
     assert(strcmp(format_rate(10240, b, sizeof(b)), "10.0 KiB/s") == 0);
+    assert(strcmp(format_rate(1048575, b, sizeof(b)), "1.0 MiB/s") == 0);
     assert(strcmp(format_percent_x10(-1, b, sizeof(b)), "--") == 0);
     assert(strcmp(format_percent_x10(123, b, sizeof(b)), "12.3%") == 0);
     assert(strcmp(format_temp_x10(487, false, b, sizeof(b)), "48.7 °C") == 0);
@@ -206,7 +209,7 @@ static void test_render_frame_smoke(void) {
     assert(contains(sb.data, "SoC Die "));
     assert(contains(sb.data, "scale 0–100 °C"));
     assert(contains(sb.data, "bars: share of SoC"));
-    assert(contains(sb.data, "4m48s "));
+    assert(contains(sb.data, "5m "));
     assert(contains(sb.data, "compact"));
     assert(contains(sb.data, "refresh 2s · therm/power >=6s"));
     assert(count_lines(sb.data) <= 30);
@@ -460,6 +463,33 @@ static void test_high_load_no_dangling_and_fit(void) {
     assert(contains(plain, "Fan "));
     assert_clean_fit(&s, 100, 30);
     assert_clean_fit(&s, 120, 30);
+
+    /* Footer hides "therm/power >=6s" when interval >= 6 and sparkline converges */
+    s.interval_s = 8;
+    sb_init(&sb, fbuf, sizeof(fbuf));
+    render_frame(&s, 120, 36, &sb);
+    strip_ansi(sb.data, plain, sizeof(plain));
+    assert(contains(plain, "refresh 8s"));
+    assert(!contains(plain, "therm/power >=6s"));
+    assert(!contains(plain, "6m ↓ "));
+    s.interval_s = 2;
+
+    /* Narrow compact: no mid-word footer chop, no trailing space, atomic P:/E: and R:/T: */
+    s.compact = true;
+    sb_init(&sb, fbuf, sizeof(fbuf));
+    render_frame(&s, 40, 12, &sb);
+    strip_ansi(sb.data, plain, sizeof(plain));
+    assert(!contains(plain, "inte"));
+    assert(contains(plain, "q · c · sp · +/-"));
+    sb_init(&sb, fbuf, sizeof(fbuf));
+    render_frame(&s, 30, 12, &sb);
+    strip_ansi(sb.data, plain, sizeof(plain));
+    assert(!contains(plain, "P:") || contains(plain, "E:"));
+    assert(!contains(plain, "R:") || contains(plain, "T:"));
+    assert(!contains(plain, " \n"));
+    size_t plen = strlen(plain);
+    assert(plen > 0 && plain[plen - 1] != ' ');
+    s.compact = false;
 
     /* Light theme must not emit dark INK_TEXT (#d5dcf5) escape */
     s.light_theme = true;

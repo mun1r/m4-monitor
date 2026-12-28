@@ -8,68 +8,65 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Tokyo Night (dark) and high-contrast light palettes */
+/* Tokyo Night (dark) and high-contrast light palettes (single source of truth). */
 enum {
-    INK_BORDER = 0x6e79a3U,
-    INK_TRACK  = 0x646e91U,
-    INK_KEY    = 0xd5dcf5U,
-    INK_TEXT   = 0xd5dcf5U,
-    INK_MUTED  = 0x9aa5ceU,
-    INK_LIVE   = 0x9ece6aU,
-    INK_CPU    = 0x7aa2f7U,
-    INK_ECORE  = 0x7dcfffU,
-    INK_MEM    = 0xbb9af7U,
-    INK_NET    = 0x9ece6aU,
-    INK_NET_UP = 0x73dacaU,
-    INK_DISK   = 0x2ac3deU,
-    INK_THERM  = 0xff9e64U,
-    INK_POWER  = 0xd4a017U,
-    INK_GPU    = 0xf48fb1U,
-    INK_AMBER  = 0xe0af68U,
-    INK_RED    = 0xf7768eU
+    INK_BORDER = 0,
+    INK_TRACK,
+    INK_KEY,
+    INK_TEXT,
+    INK_MUTED,
+    INK_LIVE,
+    INK_CPU,
+    INK_ECORE,
+    INK_MEM,
+    INK_NET,
+    INK_NET_UP,
+    INK_DISK,
+    INK_THERM,
+    INK_POWER,
+    INK_GPU,
+    INK_AMBER,
+    INK_RED,
+    INK_COUNT
 };
 
-/* Precomputed truecolor escapes for the fixed palettes: line_span runs
- * dozens of times per frame, so no vsnprintf on the hot path. */
-static const char *ink_escape(uint32_t hex, bool bold, bool light) {
-    if (light) {
-        switch (hex) {
-            case INK_BORDER: return bold ? "\x1b[1;38;2;107;116;137m" : "\x1b[38;2;107;116;137m";
-            case INK_TRACK:  return bold ? "\x1b[1;38;2;123;132;152m" : "\x1b[38;2;123;132;152m";
-            case INK_KEY:    return bold ? "\x1b[1;38;2;26;31;46m"    : "\x1b[38;2;26;31;46m";
-            case INK_MUTED:  return bold ? "\x1b[1;38;2;75;85;104m"   : "\x1b[38;2;75;85;104m";
-            case INK_LIVE:   return bold ? "\x1b[1;38;2;21;128;61m"   : "\x1b[38;2;21;128;61m";
-            case INK_CPU:    return bold ? "\x1b[1;38;2;29;78;216m"   : "\x1b[38;2;29;78;216m";
-            case INK_ECORE:  return bold ? "\x1b[1;38;2;3;105;161m"   : "\x1b[38;2;3;105;161m";
-            case INK_MEM:    return bold ? "\x1b[1;38;2;109;40;217m"  : "\x1b[38;2;109;40;217m";
-            case INK_NET_UP: return bold ? "\x1b[1;38;2;15;118;110m"  : "\x1b[38;2;15;118;110m";
-            case INK_DISK:   return bold ? "\x1b[1;38;2;14;116;144m"  : "\x1b[38;2;14;116;144m";
-            case INK_THERM:  return bold ? "\x1b[1;38;2;194;65;12m"   : "\x1b[38;2;194;65;12m";
-            case INK_POWER:  return bold ? "\x1b[1;38;2;146;64;14m"   : "\x1b[38;2;146;64;14m";
-            case INK_GPU:    return bold ? "\x1b[1;38;2;190;24;93m"   : "\x1b[38;2;190;24;93m";
-            case INK_AMBER:  return bold ? "\x1b[1;38;2;180;83;9m"    : "\x1b[38;2;180;83;9m";
-            case INK_RED:    return bold ? "\x1b[1;38;2;190;18;60m"   : "\x1b[38;2;190;18;60m";
-            default: return NULL;
-        }
-    }
-    switch (hex) {
-        case INK_BORDER: return bold ? "\x1b[1;38;2;110;121;163m" : "\x1b[38;2;110;121;163m";
-        case INK_TRACK:  return bold ? "\x1b[1;38;2;100;110;145m" : "\x1b[38;2;100;110;145m";
-        case INK_KEY:    return bold ? "\x1b[1;38;2;213;220;245m" : "\x1b[38;2;213;220;245m";
-        case INK_MUTED:  return bold ? "\x1b[1;38;2;154;165;206m" : "\x1b[38;2;154;165;206m";
-        case INK_LIVE:   return bold ? "\x1b[1;38;2;158;206;106m" : "\x1b[38;2;158;206;106m";
-        case INK_CPU:    return bold ? "\x1b[1;38;2;122;162;247m" : "\x1b[38;2;122;162;247m";
-        case INK_ECORE:  return bold ? "\x1b[1;38;2;125;207;255m" : "\x1b[38;2;125;207;255m";
-        case INK_MEM:    return bold ? "\x1b[1;38;2;187;154;247m" : "\x1b[38;2;187;154;247m";
-        case INK_NET_UP: return bold ? "\x1b[1;38;2;115;218;202m" : "\x1b[38;2;115;218;202m";
-        case INK_DISK:   return bold ? "\x1b[1;38;2;42;195;222m"  : "\x1b[38;2;42;195;222m";
-        case INK_THERM:  return bold ? "\x1b[1;38;2;255;158;100m" : "\x1b[38;2;255;158;100m";
-        case INK_POWER:  return bold ? "\x1b[1;38;2;212;160;23m"  : "\x1b[38;2;212;160;23m";
-        case INK_GPU:    return bold ? "\x1b[1;38;2;244;143;177m" : "\x1b[38;2;244;143;177m";
-        case INK_AMBER:  return bold ? "\x1b[1;38;2;224;175;104m" : "\x1b[38;2;224;175;104m";
-        case INK_RED:    return bold ? "\x1b[1;38;2;247;118;142m" : "\x1b[38;2;247;118;142m";
-        default: return NULL;
-    }
+typedef struct {
+    const char *dark;
+    const char *dark_bold;
+    const char *light;
+    const char *light_bold;
+} InkEntry;
+
+#define INK_ESC(r, g, b)  "\x1b[38;2;" #r ";" #g ";" #b "m"
+#define INK_ESCB(r, g, b) "\x1b[1;38;2;" #r ";" #g ";" #b "m"
+#define INK_DEF(dr, dg, db, lr, lg, lb) \
+    { INK_ESC(dr, dg, db), INK_ESCB(dr, dg, db), INK_ESC(lr, lg, lb), INK_ESCB(lr, lg, lb) }
+
+static const InkEntry g_palette[INK_COUNT] = {
+    [INK_BORDER] = INK_DEF(110, 121, 163,  107, 116, 137),
+    [INK_TRACK]  = INK_DEF(100, 110, 145,  123, 132, 152),
+    [INK_KEY]    = INK_DEF(213, 220, 245,   26,  31,  46),
+    [INK_TEXT]   = INK_DEF(213, 220, 245,   26,  31,  46),
+    [INK_MUTED]  = INK_DEF(154, 165, 206,   75,  85, 104),
+    [INK_LIVE]   = INK_DEF(158, 206, 106,   21, 128,  61),
+    [INK_CPU]    = INK_DEF(122, 162, 247,   29,  78, 216),
+    [INK_ECORE]  = INK_DEF(125, 207, 255,    3, 105, 161),
+    [INK_MEM]    = INK_DEF(187, 154, 247,  109,  40, 217),
+    [INK_NET]    = INK_DEF(158, 206, 106,   21, 128,  61),
+    [INK_NET_UP] = INK_DEF(115, 218, 202,   15, 118, 110),
+    [INK_DISK]   = INK_DEF( 42, 195, 222,   14, 116, 144),
+    [INK_THERM]  = INK_DEF(255, 158, 100,  194,  65,  12),
+    [INK_POWER]  = INK_DEF(212, 160,  23,  146,  64,  14),
+    [INK_GPU]    = INK_DEF(244, 143, 177,  190,  24,  93),
+    [INK_AMBER]  = INK_DEF(224, 175, 104,  180,  83,   9),
+    [INK_RED]    = INK_DEF(247, 118, 142,  190,  18,  60),
+};
+
+static const char *ink_escape(uint32_t id, bool bold, bool light) {
+    if (id >= INK_COUNT) return NULL;
+    const InkEntry *e = &g_palette[id];
+    if (light) return bold ? e->light_bold : e->light;
+    return bold ? e->dark_bold : e->dark;
 }
 
 static int64_t utf8_cols_n(const char *s, size_t len) {
@@ -112,10 +109,15 @@ static int64_t permille_of(int64_t part, int64_t total) {
     return p > 1000 ? 1000 : p;
 }
 
-static uint32_t storage_hex(int64_t permille) {
+/* Semantic pressure escalation: calm domain color <75%, amber >=75%, red >=90%. */
+static uint32_t pressure_hex(int64_t permille, uint32_t normal_hex) {
     if (permille >= 900) return INK_RED;
     if (permille >= 750) return INK_AMBER;
-    return INK_DISK;
+    return normal_hex;
+}
+
+static uint32_t storage_hex(int64_t permille) {
+    return pressure_hex(permille, INK_DISK);
 }
 
 static uint32_t temp_hex(int64_t x10) {
@@ -298,13 +300,6 @@ static void line_span(Line *l, bool color, bool light, uint32_t hex, bool bold, 
                 sb_puts(&sb, "\x1b[0m");
             const char *esc = ink_escape(hex, bold, light);
             if (esc) sb_puts(&sb, esc);
-            else {
-                unsigned r = (hex >> 16) & 0xFFU;
-                unsigned g = (hex >> 8) & 0xFFU;
-                unsigned b = hex & 0xFFU;
-                if (bold) sb_printf(&sb, "\x1b[1;38;2;%u;%u;%um", r, g, b);
-                else      sb_printf(&sb, "\x1b[38;2;%u;%u;%um", r, g, b);
-            }
             l->style_kind = 1;
             l->style_hex = hex;
             l->style_bold = bold;
@@ -410,19 +405,22 @@ static void panel_add_spark_line(Panel *p, const TuiState *s, const History *h,
                                  uint32_t hex, int64_t inner_w, int64_t sample_s, const char *tag) {
     char win[24], label[48];
     int64_t tag_w = utf8_cols(tag);
-    int64_t est_avail = inner_w - 6 - tag_w - 2;
-    int64_t spark_w = est_avail > 4 ? est_avail : 4;
-    if (spark_w > 60) spark_w = 60;
+    int64_t max_w = inner_w - tag_w - 2;
+    if (max_w > 60) max_w = 60;
+    if (max_w < 4) max_w = 4;
+    /* Pick the widest sparkline whose formatted window label still fits;
+     * downward search avoids 5m52s <-> 6m <-> 6m24s fixed-point oscillation. */
+    int64_t spark_w = 4;
+    for (int64_t cand = max_w; cand >= 4; cand--) {
+        format_window_label(cand * sample_s, win, sizeof(win));
+        snprintf(label, sizeof(label), "%s%s ", win, tag);
+        if (utf8_cols(label) + cand + 1 <= inner_w) {
+            spark_w = cand;
+            break;
+        }
+    }
     format_window_label(spark_w * sample_s, win, sizeof(win));
     snprintf(label, sizeof(label), "%s%s ", win, tag);
-    int64_t avail = inner_w - utf8_cols(label) - 1;
-    if (avail < 4) avail = 4;
-    if (avail > 60) avail = 60;
-    if (avail != spark_w) {
-        spark_w = avail;
-        format_window_label(spark_w * sample_s, win, sizeof(win));
-        snprintf(label, sizeof(label), "%s%s ", win, tag);
-    }
     char spark[256];
     spark_block(h->buf, h->len, spark_w, s->ascii, spark, sizeof(spark));
     int64_t have = (int64_t)h->len;
@@ -456,13 +454,14 @@ static void add_usage(Panel *p, const TuiState *s, int64_t width, bool expanded,
     format_percent_x10(usage, total, sizeof(total));
     format_percent_x10(a, left, sizeof(left));
     format_percent_x10(b, right, sizeof(right));
+    uint32_t bar_ink = pressure_hex(usage, p->title_hex);
     if (!expanded && first) {
         char summary[128];
         snprintf(summary, sizeof(summary), "%s  %c:%s  %c:%s", total, *first, left, *second, right);
-        panel_add_bar_line(p, s, "", usage, p->title_hex, summary, width - 28, width);
+        panel_add_bar_line(p, s, "", usage, bar_ink, summary, width - 28, width);
         return;
     }
-    panel_add_bar_line(p, s, "Usage   ", usage, p->title_hex, total, width - 25, width);
+    panel_add_bar_line(p, s, "Usage   ", usage, bar_ink, total, width - 25, width);
     if (!first) return;
     Line *line = panel_add_line(p, width);
     if (!line) return;
@@ -568,7 +567,7 @@ static void build_memory(Panel *p, const TuiState *s, bool detailed, int64_t inn
     snprintf(val, sizeof(val), "%s / %s",
         format_bytes(s->snap.mem_used, b1, sizeof(b1)),
         format_bytes(s->snap.total_memory, b2, sizeof(b2)));
-    panel_add_bar_line(p, s, inner_w >= 40 ? "Used    " : "", pm, INK_MEM, val, inner_w - 30, inner_w);
+    panel_add_bar_line(p, s, inner_w >= 40 ? "Used    " : "", pm, pressure_hex(pm, INK_MEM), val, inner_w - 30, inner_w);
 
     Line *l1 = panel_add_line(p, inner_w);
     if (l1) {
@@ -989,18 +988,36 @@ static void build_header_line(Line *hdr, const TuiState *s, int64_t content_w, c
 static void build_footer_line(Line *ftr, const TuiState *s, int64_t content_w, const char *mode_hint) {
     const char *sep = s->ascii ? " | " : " · ";
     const char *phint = s->paused ? "resume" : "pause";
-    char fright[64], tmp[32];
-    if (s->paused) snprintf(fright, sizeof(fright), "paused");
-    else snprintf(fright, sizeof(fright), "refresh %" PRId64 "s%stherm/power >=%ds", s->interval_s, sep, THERMAL_MIN_SECONDS);
+    char fright[64], cdesc[32], pdesc[32];
+    if (s->paused) {
+        snprintf(fright, sizeof(fright), "paused");
+    } else if (s->interval_s < THERMAL_MIN_SECONDS) {
+        snprintf(fright, sizeof(fright), "refresh %" PRId64 "s%stherm/power >=%ds", s->interval_s, sep, THERMAL_MIN_SECONDS);
+    } else {
+        snprintf(fright, sizeof(fright), "refresh %" PRId64 "s", s->interval_s);
+    }
 
     line_init(ftr, content_w);
-    snprintf(tmp, sizeof(tmp), " quit%s", sep); line_acc(ftr, s, INK_KEY, true, "q"); line_dim(ftr, s, tmp);
-    snprintf(tmp, sizeof(tmp), " %s%s", mode_hint, sep); line_acc(ftr, s, INK_KEY, true, "c"); line_dim(ftr, s, tmp);
-    snprintf(tmp, sizeof(tmp), " %s%s", phint, sep); line_acc(ftr, s, INK_KEY, true, "space"); line_dim(ftr, s, tmp);
-    line_acc(ftr, s, INK_KEY, true, "+/-"); line_dim(ftr, s, " interval");
+    bool compact_keys = content_w < 46;
+    int64_t sep_w = utf8_cols(sep);
+    snprintf(cdesc, sizeof(cdesc), " %s", mode_hint);
+    snprintf(pdesc, sizeof(pdesc), " %s", phint);
+    struct { const char *key; const char *desc; } items[4] = {
+        { "q",                           compact_keys ? "" : " quit" },
+        { "c",                           compact_keys ? "" : cdesc },
+        { compact_keys ? "sp" : "space", compact_keys ? "" : pdesc },
+        { "+/-",                         compact_keys ? "" : " interval" },
+    };
+    for (size_t i = 0; i < 4; i++) {
+        int64_t need = (i > 0 ? sep_w : 0) + utf8_cols(items[i].key) + utf8_cols(items[i].desc);
+        if (!line_can_fit(ftr, need)) break;
+        if (i > 0) line_dim(ftr, s, sep);
+        line_acc(ftr, s, INK_KEY, true, items[i].key);
+        if (items[i].desc[0]) line_dim(ftr, s, items[i].desc);
+    }
 
     int64_t fgap = content_w - ftr->cols - utf8_cols(fright);
-    if (fgap <= 1 && !s->paused) {
+    if (fgap <= 1 && !s->paused && s->interval_s < THERMAL_MIN_SECONDS) {
         snprintf(fright, sizeof(fright), "refresh %" PRId64 "s", s->interval_s);
         fgap = content_w - ftr->cols - utf8_cols(fright);
     }
@@ -1018,7 +1035,7 @@ static void build_footer_line(Line *ftr, const TuiState *s, int64_t content_w, c
 static void compact_capacity(Line *line, const TuiState *s, int64_t usage, uint32_t ink,
                              int64_t bar_width, int64_t used, int64_t total) {
     char a[32], b[32], value[80];
-    if (bar_width > 0) line_bar(line, s, usage, ink, bar_width);
+    if (bar_width > 0) line_bar(line, s, usage, pressure_hex(usage, ink), bar_width);
     if (line->max_cols >= 96) {
         pad_left(format_percent_x10(usage, a, sizeof(a)), 6, b, sizeof(b));
         line_pri(line, s, b);
@@ -1043,7 +1060,7 @@ static void render_compact_frame(const TuiState *s, int64_t width, int64_t heigh
     const char *sep = s->ascii ? " | " : " · ";
     const char *dn = s->ascii ? "v" : "↓";
     const char *up_s = s->ascii ? "^" : "↑";
-    char load[48], up[32], meta[128], b1[32], b2[32], tmp[128], lbl[48];
+    char load[48], up[32], meta[128], b1[32], b2[32], b3[32], b4[32], tmp[128], lbl[48];
     format_loadavg(s->snap.load_1m_x100, s->snap.load_5m_x100, s->snap.load_15m_x100, load, sizeof(load));
     uptime_str(s->snap.uptime, up, sizeof(up));
 
@@ -1068,17 +1085,20 @@ static void render_compact_frame(const TuiState *s, int64_t width, int64_t heigh
     Line *r_cpu = panel_add_line(card, inner_w);
     if (r_cpu) {
         line_acc(r_cpu, s, INK_CPU, true, "CPU     ");
-        if (inner_w >= 26) line_bar(r_cpu, s, s->snap.cpu_x10, INK_CPU, bar_w);
+        if (inner_w >= 26) line_bar(r_cpu, s, s->snap.cpu_x10, pressure_hex(s->snap.cpu_x10, INK_CPU), bar_w);
         snprintf(tmp, sizeof(tmp), " %s", pad_left(format_percent_x10(s->snap.cpu_x10, b1, sizeof(b1)), 5, b2, sizeof(b2)));
         line_pri(r_cpu, s, tmp);
-        if (inner_w >= 96) line_append_spaces(r_cpu, 2);
         if (s->snap.p_cores > 0 || s->snap.e_cores > 0) {
             pad_left(format_percent_x10(s->snap.cpu_p_x10, b1, sizeof(b1)), 5, b2, sizeof(b2));
-            line_append_kv(r_cpu, s, "  P:", b2, false, 0, false);
-            pad_left(format_percent_x10(s->snap.cpu_e_x10, b1, sizeof(b1)), 5, b2, sizeof(b2));
-            line_append_kv(r_cpu, s, " E:", b2, false, 0, false);
+            pad_left(format_percent_x10(s->snap.cpu_e_x10, b3, sizeof(b3)), 5, b4, sizeof(b4));
+            const char *lead = inner_w >= 96 ? "    P:" : "  P:";
+            snprintf(tmp, sizeof(tmp), "%s%s E:%s", lead, b2, b4);
+            if (line_can_fit(r_cpu, utf8_cols(tmp))) {
+                line_dim(r_cpu, s, lead); line_val(r_cpu, s, b2);
+                line_dim(r_cpu, s, " E:"); line_val(r_cpu, s, b4);
+            }
         } else {
-            snprintf(tmp, sizeof(tmp), "  (%" PRId64 " CPUs)", s->snap.cpus);
+            snprintf(tmp, sizeof(tmp), "%s(%" PRId64 " CPUs)", inner_w >= 96 ? "    " : "  ", s->snap.cpus);
             if (line_can_fit(r_cpu, utf8_cols(tmp))) line_dim(r_cpu, s, tmp);
         }
     }
@@ -1086,15 +1106,18 @@ static void render_compact_frame(const TuiState *s, int64_t width, int64_t heigh
     Line *r_gpu = panel_add_line(card, inner_w);
     if (r_gpu) {
         line_acc(r_gpu, s, INK_GPU, true, "GPU     ");
-        if (inner_w >= 26) line_bar(r_gpu, s, s->snap.gpu_x10, INK_GPU, bar_w);
+        if (inner_w >= 26) line_bar(r_gpu, s, s->snap.gpu_x10, pressure_hex(s->snap.gpu_x10, INK_GPU), bar_w);
         snprintf(tmp, sizeof(tmp), " %s", pad_left(format_percent_x10(s->snap.gpu_x10, b1, sizeof(b1)), 5, b2, sizeof(b2)));
         line_pri(r_gpu, s, tmp);
-        if (inner_w >= 96) line_append_spaces(r_gpu, 2);
         if (s->snap.gpu_renderer_x10 >= 0 || s->snap.gpu_tiler_x10 >= 0) {
             pad_left(format_percent_x10(s->snap.gpu_renderer_x10, b1, sizeof(b1)), 5, b2, sizeof(b2));
-            line_append_kv(r_gpu, s, "  R:", b2, false, 0, false);
-            pad_left(format_percent_x10(s->snap.gpu_tiler_x10, b1, sizeof(b1)), 5, b2, sizeof(b2));
-            line_append_kv(r_gpu, s, " T:", b2, false, 0, false);
+            pad_left(format_percent_x10(s->snap.gpu_tiler_x10, b3, sizeof(b3)), 5, b4, sizeof(b4));
+            const char *lead = inner_w >= 96 ? "    R:" : "  R:";
+            snprintf(tmp, sizeof(tmp), "%s%s T:%s", lead, b2, b4);
+            if (line_can_fit(r_gpu, utf8_cols(tmp))) {
+                line_dim(r_gpu, s, lead); line_val(r_gpu, s, b2);
+                line_dim(r_gpu, s, " T:"); line_val(r_gpu, s, b4);
+            }
         }
         if (s->snap.gpu_mem_in_use >= 0 && inner_w >= 58) {
             snprintf(lbl, sizeof(lbl), "%smem ", sep);

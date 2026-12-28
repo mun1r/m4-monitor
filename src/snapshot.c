@@ -228,6 +228,7 @@ static const char *format_one_dec(double v, const char *unit, char *buf, size_t 
 }
 
 const char *format_bytes(int64_t n, char *buf, size_t cap) {
+    static const char *const units[] = { "KiB", "MiB", "GiB", "TiB" };
     if (n < 0) return fmt_dash(buf, cap);
     if (n < 1024) {
         StrBuf sb = fmt_sb(buf, cap);
@@ -235,13 +236,15 @@ const char *format_bytes(int64_t n, char *buf, size_t cap) {
         sb_puts(&sb, " B");
         return buf;
     }
-    double kib = (double)n / 1024.0;
-    if (kib < 1024.0) return format_one_dec(kib, "KiB", buf, cap);
-    double mib = kib / 1024.0;
-    if (mib < 1024.0) return format_one_dec(mib, "MiB", buf, cap);
-    double gib = mib / 1024.0;
-    if (gib < 1024.0) return format_one_dec(gib, "GiB", buf, cap);
-    return format_one_dec(gib / 1024.0, "TiB", buf, cap);
+    double v = (double)n / 1024.0;
+    size_t u = 0;
+    while (u + 1 < sizeof(units) / sizeof(units[0])) {
+        uint64_t scaled = (uint64_t)(v * 10.0 + 0.5);
+        if (scaled < 10240) return format_scaled10(scaled, units[u], buf, cap);
+        v /= 1024.0;
+        u++;
+    }
+    return format_one_dec(v, units[u], buf, cap);
 }
 
 const char *format_rate(int64_t bps, char *buf, size_t cap) {
