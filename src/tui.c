@@ -699,11 +699,11 @@ static void build_disk(Panel *p, const TuiState *s, bool detailed, int64_t inner
     /* 1. I/O throughput */
     Line *l1 = panel_add_line(p, inner_w);
     if (l1) {
-        pad_left(format_rate(s->snap.disk_read, b1, sizeof(b1)), 11, b2, sizeof(b2));
+        pad_left(format_rate(s->snap.disk_read, b1, sizeof(b1)), 10, b2, sizeof(b2));
         if (line_can_fit(l1, 10 + utf8_cols(b2))) {
             line_dim(l1, s, "I/O  read ");
             line_pri(l1, s, b2);
-            pad_left(format_rate(s->snap.disk_write, b1, sizeof(b1)), 11, b2, sizeof(b2));
+            pad_left(format_rate(s->snap.disk_write, b1, sizeof(b1)), 10, b2, sizeof(b2));
             if (!line_append_kv(l1, s, "  write ", b2, true, INK_TEXT, true))
                 line_append_kv(l1, s, "  write ", b1, true, INK_TEXT, true);
         } else {

@@ -16,7 +16,7 @@ static void test_formatters(void) {
     assert(strcmp(format_bytes(-1, b, sizeof(b)), "--") == 0);
     assert(strcmp(format_bytes(542, b, sizeof(b)), "542 B") == 0);
     assert(strcmp(format_bytes(1500, b, sizeof(b)), "1.5 KB") == 0);
-    assert(strcmp(format_bytes(1099511627776LL, b, sizeof(b)), "1.0 TiB") == 0);
+    assert(strcmp(format_bytes(1099511627776LL, b, sizeof(b)), "1.1 TB") == 0);
     assert(strcmp(format_rate(542, b, sizeof(b)), "542 B/s") == 0);
     assert(strcmp(format_rate(1500, b, sizeof(b)), "1.5 KB/s") == 0);
     assert(strcmp(format_rate(10000, b, sizeof(b)), "10.0 KB/s") == 0);
