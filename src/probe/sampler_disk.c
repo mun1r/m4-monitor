@@ -695,7 +695,7 @@ int64_t probe_diag_disk_ms(void) { return diag_disk_ms; }
 int64_t probe_smart_refresh(void) {
     double now = now_seconds();
     if (now < 0) return 0;
-    if (now - last_smart_refresh < 60.0)
+    if (now - last_smart_refresh < SMART_MIN_SECONDS)
         return smart_available ? 1 : 0;
     last_smart_refresh = now;
 #if defined(__APPLE__)

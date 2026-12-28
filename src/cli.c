@@ -5,11 +5,11 @@
 #include <string.h>
 
 const char *version_text(void) {
-    return "m4-monitor 1.0.2 (C11)\n";
+    return "m4-monitor " M4_MONITOR_VERSION " (C11)\n";
 }
 
 const char *help_text(void) {
-    return "m4-monitor - CLI/TUI system monitor for Mac mini M4 (pure C11)\n\n"
+    return "m4-monitor - Terminal system monitor for Apple Silicon and Linux (C11)\n\n"
            "Usage: m4-monitor [options]\n\n"
            "Without options: open TUI (q/Q/Ctrl-C quit, c compact/full, Space/p pause, +/- interval).\n\n"
            "Options:\n"
@@ -35,7 +35,7 @@ const char *help_text(void) {
            "  TERM=dumb               disable color and use ASCII glyphs\n"
            "  SSH_CONNECTION/SSH_TTY  auto-select ASCII glyphs (override with --unicode)\n"
            "  COLORFGBG               auto-detect light theme when background >= 7\n\n"
-           "Note: thermal/fan/power/SoC refresh every 6s; other metrics follow --interval.\n";
+           "Sensor availability varies by platform. Thermal and SMART data are cached.\n";
 }
 
 int64_t parse_interval_s(const char *raw) {

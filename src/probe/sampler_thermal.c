@@ -990,7 +990,7 @@ void probe_thermal_on_wake(void) {
 int64_t probe_thermal_refresh(void) {
     double now = now_seconds();
     if (now < 0) return 0;
-    if (now - last_therm_refresh < 6.0)
+    if (now - last_therm_refresh < THERMAL_MIN_SECONDS)
         return temp_p_x10 >= 0 || power_system_mw >= 0 ? 1 : 0;
     last_therm_refresh = now;
 #if defined(__APPLE__)

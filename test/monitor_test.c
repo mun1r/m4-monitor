@@ -203,7 +203,7 @@ static void test_render_frame_smoke(void) {
     assert(contains(sb.data, "bars: share of SoC"));
     assert(contains(sb.data, "4m42s "));
     assert(contains(sb.data, "compact"));
-    assert(contains(sb.data, "refresh 2s · therm/power 6s"));
+    assert(contains(sb.data, "refresh 2s · therm/power >=6s"));
     assert(count_lines(sb.data) <= 30);
 
     s.diag = true;
@@ -380,9 +380,25 @@ static void test_high_load_no_dangling_and_fit(void) {
     assert_clean_fit(&s, 36, 12);
     assert_clean_fit(&s, 30, 12);
 
-    /* Compact non-color thermal cues (! critical, * warm) and mem comp */
     static char fbuf[32768], plain[32768];
     StrBuf sb;
+    /* Both layouts must preserve SMART status without relying on color. */
+    for (int compact = 0; compact <= 1; compact++) {
+        s.compact = compact;
+        const char *prefix = compact ? "SMART   " : "SMART ";
+        const char *labels[] = { "--", "WARNING", "OK" };
+        for (int status = -1; status <= 1; status++) {
+            s.snap.smart_status_ok = status;
+            sb_init(&sb, fbuf, sizeof(fbuf));
+            render_frame(&s, 120, 30, &sb);
+            strip_ansi(sb.data, plain, sizeof(plain));
+            char expected[32];
+            snprintf(expected, sizeof(expected), "%s%s", prefix, labels[status + 1]);
+            assert(contains(plain, expected));
+        }
+    }
+
+    /* Compact non-color thermal cues (! critical, * warm) and mem comp */
     sb_init(&sb, fbuf, sizeof(fbuf));
     render_frame(&s, 120, 30, &sb);
     strip_ansi(sb.data, plain, sizeof(plain));
@@ -423,7 +439,7 @@ static void test_json_nulls_and_version(void) {
     assert(contains(sb.data, "\"logical_cpus\":null"));
     assert(contains(sb.data, "\"uptime_seconds\":null"));
     assert(contains(sb.data, "\"memory_total_bytes\":null"));
-    assert(strcmp(version_text(), "m4-monitor 1.0.2 (C11)\n") == 0);
+    assert(strcmp(version_text(), "m4-monitor " M4_MONITOR_VERSION " (C11)\n") == 0);
 }
 
 static void test_frame_diff_and_height_fit(void) {

@@ -692,6 +692,12 @@ static void build_network(Panel *p, const TuiState *s, bool detailed, int64_t in
     add_iface_line(p, s, "Wi-Fi", s->snap.wifi_name, s->snap.wifi_ip, s->snap.wifi_down, s->snap.wifi_up, inner_w);
 }
 
+static void append_smart_status(Line *line, const TuiState *s) {
+    int64_t status = s->snap.smart_status_ok;
+    bool warning = status == 0;
+    line_acc(line, s, warning ? INK_RED : INK_TEXT, warning, format_smart_status(status));
+}
+
 static void build_disk(Panel *p, const TuiState *s, bool detailed, int64_t inner_w) {
     panel_init(p, "Disk", "used incl. purgeable", INK_DISK);
     char b1[32], b2[32], tmp[128];
@@ -731,13 +737,10 @@ static void build_disk(Panel *p, const TuiState *s, bool detailed, int64_t inner
     /* 3. Health (SMART, Life, errors) */
     Line *l4 = panel_add_line(p, inner_w);
     if (l4) {
-        const char *st = s->snap.smart_status_ok < 0 ? "--" : (s->snap.smart_status_ok == 1 ? "OK" : "WARNING");
-        uint32_t sh = s->snap.smart_status_ok == 0 ? INK_RED : INK_TEXT;
-        if (s->snap.smart_wear_remaining < 0) snprintf(b1, sizeof(b1), "--");
-        else snprintf(b1, sizeof(b1), "%" PRId64 "%%", s->snap.smart_wear_remaining);
-        if (s->snap.smart_media_errors < 0) snprintf(b2, sizeof(b2), "--");
-        else snprintf(b2, sizeof(b2), "%" PRId64, s->snap.smart_media_errors);
-        line_dim(l4, s, "SMART "); line_acc(l4, s, sh, s->snap.smart_status_ok == 0, st);
+        format_whole_percent(s->snap.smart_wear_remaining, b1, sizeof(b1));
+        format_count(s->snap.smart_media_errors, b2, sizeof(b2));
+        line_dim(l4, s, "SMART ");
+        append_smart_status(l4, s);
         line_append_kv(l4, s, "  Life ", b1, false, 0, false);
         line_append_kv(l4, s, "  errors ", b2, false, 0, false);
         if (s->snap.smart_model[0]) {
@@ -748,13 +751,10 @@ static void build_disk(Panel *p, const TuiState *s, bool detailed, int64_t inner
     if (detailed) {
         Line *l5 = panel_add_line(p, inner_w);
         if (l5) {
-            if (s->snap.smart_percentage_used < 0) snprintf(b1, sizeof(b1), "--");
-            else snprintf(b1, sizeof(b1), "%" PRId64 "%%", s->snap.smart_percentage_used);
+            format_whole_percent(s->snap.smart_percentage_used, b1, sizeof(b1));
             line_append_kv(l5, s, "wear ", b1, false, 0, false);
-            if (s->snap.smart_spare < 0) snprintf(b1, sizeof(b1), "--");
-            else snprintf(b1, sizeof(b1), "%" PRId64 "%%", s->snap.smart_spare);
-            if (s->snap.smart_spare_threshold < 0) snprintf(b2, sizeof(b2), "--");
-            else snprintf(b2, sizeof(b2), "%" PRId64 "%%", s->snap.smart_spare_threshold);
+            format_whole_percent(s->snap.smart_spare, b1, sizeof(b1));
+            format_whole_percent(s->snap.smart_spare_threshold, b2, sizeof(b2));
             snprintf(tmp, sizeof(tmp), "%s (thr %s)", b1, b2);
             line_append_kv(l5, s, "  spare ", tmp, false, 0, false);
         }
@@ -803,7 +803,7 @@ static void build_power(Panel *p, const TuiState *s, bool detailed, int64_t inne
         line_append_kv(l1, s, "  SoC ", format_watts_mw(s->snap.soc_package, b1, sizeof(b1)), true, INK_TEXT, true);
     }
     if (detailed) {
-        int64_t pwr_cadence = s->interval_s > 6 ? s->interval_s : 6;
+        int64_t pwr_cadence = s->interval_s > THERMAL_MIN_SECONDS ? s->interval_s : THERMAL_MIN_SECONDS;
         panel_add_spark_line(p, s, &s->power_history, INK_POWER, inner_w, pwr_cadence, "");
     }
     int64_t bw = inner_w > 24 ? inner_w - 24 : 8;
@@ -965,7 +965,7 @@ static void build_footer_line(Line *ftr, const TuiState *s, int64_t content_w, c
     const char *phint = s->paused ? "resume" : "pause";
     char fright[64], tmp[32];
     if (s->paused) snprintf(fright, sizeof(fright), "paused");
-    else snprintf(fright, sizeof(fright), "refresh %" PRId64 "s%stherm/power 6s", s->interval_s, sep);
+    else snprintf(fright, sizeof(fright), "refresh %" PRId64 "s%stherm/power >=%ds", s->interval_s, sep, THERMAL_MIN_SECONDS);
 
     line_init(ftr, content_w);
     snprintf(tmp, sizeof(tmp), " quit%s", sep); line_acc(ftr, s, INK_KEY, true, "q"); line_dim(ftr, s, tmp);
@@ -1187,12 +1187,9 @@ static void render_compact_frame(const TuiState *s, int64_t width, int64_t heigh
     /* 8. SMART */
     Line *r_smt = panel_add_line(card, inner_w);
     if (r_smt) {
-        const char *st = s->snap.smart_status_ok < 0 ? "--" : (s->snap.smart_status_ok == 1 ? "OK" : "WARNING");
-        uint32_t sh = s->snap.smart_status_ok == 0 ? INK_RED : INK_TEXT;
-        if (s->snap.smart_wear_remaining < 0) snprintf(b1, sizeof(b1), "--");
-        else snprintf(b1, sizeof(b1), "%" PRId64 "%%", s->snap.smart_wear_remaining);
+        format_whole_percent(s->snap.smart_wear_remaining, b1, sizeof(b1));
         line_acc(r_smt, s, INK_DISK, true, "SMART   ");
-        line_acc(r_smt, s, sh, s->snap.smart_status_ok == 0, st);
+        append_smart_status(r_smt, s);
         snprintf(lbl, sizeof(lbl), "%sLife ", sep);
         line_append_kv(r_smt, s, lbl, b1, false, 0, false);
         snprintf(lbl, sizeof(lbl), "%swritten ", sep);
