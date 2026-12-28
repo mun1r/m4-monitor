@@ -190,12 +190,12 @@ static void test_render_frame_smoke(void) {
     sb_init(&sb, fbuf, sizeof(fbuf));
     render_frame(&s, 120, 30, &sb);
     assert(contains(sb.data, "M4 Monitor"));
-    assert(contains(sb.data, "load 1.86 1.68 1.66"));
+    assert(contains(sb.data, "Load Average (1m 5m 15m) 1.86 1.68 1.66"));
     assert(contains(sb.data, "Total "));
-    assert(contains(sb.data, "I/O  read "));
+    assert(contains(sb.data, "Read "));
     assert(contains(sb.data, "Storage "));
-    assert(contains(sb.data, "Life "));
-    assert(contains(sb.data, "wear "));
+    assert(contains(sb.data, "Wear Remaining "));
+    assert(contains(sb.data, "Percentage Used "));
     assert(!contains(sb.data, "used --"));
     assert(!contains(sb.data, "Thermal"));
     assert(!contains(sb.data, "DCS"));
@@ -218,7 +218,7 @@ static void test_render_frame_smoke(void) {
     assert(contains(sb.data, "M4 Monitor"));
     assert(contains(sb.data, "CPU   "));
     assert(contains(sb.data, "GPU   "));
-    assert(contains(sb.data, "· mem "));
+    assert(contains(sb.data, "Memory "));
     assert(contains(sb.data, "Memory"));
     assert(contains(sb.data, "Network"));
     assert(contains(sb.data, "Disk"));
@@ -227,9 +227,9 @@ static void test_render_frame_smoke(void) {
     assert(!contains(sb.data, "ANE"));
     assert(contains(sb.data, "Power "));
     assert(contains(sb.data, "SMART "));
-    assert(contains(sb.data, "· Life "));
-    assert(contains(sb.data, "written"));
-    assert(!contains(sb.data, "wear "));
+    assert(contains(sb.data, "Wear Remaining "));
+    assert(contains(sb.data, "Data Written"));
+    assert(!contains(sb.data, "Percentage Used"));
     assert(!contains(sb.data, "°C"));
     assert(contains(sb.data, "full"));
 }
@@ -312,9 +312,9 @@ static void assert_clean_fit(TuiState *s, int64_t w, int64_t h) {
     assert(count_lines(sb.data) <= h);
     assert(max_line_cols(sb.data) <= w);
     strip_ansi(sb.data, plain, sizeof(plain));
-    assert(!contains(plain, "write  "));
-    assert(!contains(plain, "write │"));
-    assert(!contains(plain, "write\n"));
+    assert(!contains(plain, "Write  "));
+    assert(!contains(plain, "Write │"));
+    assert(!contains(plain, "Write\n"));
     assert(!contains(plain, "↑ │"));
     assert(!contains(plain, "↑  │"));
     assert(!contains(plain, "↑\n"));
@@ -383,7 +383,7 @@ static void test_high_load_no_dangling_and_fit(void) {
     assert_clean_fit(&s, 36, 12);
     assert_clean_fit(&s, 30, 12);
 
-    /* Compact: no thermal cues; mem comp still shown */
+    /* Compact: no thermal cues; Compressed still shown */
     static char fbuf[32768], plain[32768];
     StrBuf sb;
     sb_init(&sb, fbuf, sizeof(fbuf));
@@ -391,9 +391,9 @@ static void test_high_load_no_dangling_and_fit(void) {
     strip_ansi(sb.data, plain, sizeof(plain));
     assert(!contains(plain, "Thermal"));
     assert(!contains(plain, "98.5"));
-    assert(contains(plain, "comp 2.8 GB"));
+    assert(contains(plain, "Compressed 2.8 GB"));
 
-    /* Full: only verified metrics — no Thermal/DCS/ANE/SoC; SMART wear 0% */
+    /* Full: only verified metrics — no Thermal/DCS/ANE/SoC; SMART Percentage Used 0% */
     s.compact = false;
     sb_init(&sb, fbuf, sizeof(fbuf));
     render_frame(&s, 120, 30, &sb);
@@ -402,7 +402,7 @@ static void test_high_load_no_dangling_and_fit(void) {
     assert(!contains(plain, "DCS"));
     assert(!contains(plain, "ANE"));
     assert(!contains(plain, "SoC"));
-    assert(contains(plain, "wear 0%"));
+    assert(contains(plain, "Percentage Used 0%"));
     assert(!contains(plain, "used 0%"));
 
     /* Even with CLPC values present, breakdown never renders. */
