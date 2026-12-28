@@ -356,13 +356,14 @@ static int64_t ethernet_link_speed_bps(const char *bsd_name) {
             IOObjectRetain(cur);
             for (int depth = 0; depth < 4 && cur; depth++) {
                 result = read_link_speed_prop(cur);
-                if (result > 0) { IOObjectRelease(cur); break; }
+                if (result > 0) break;
                 io_registry_entry_t parent = 0;
                 kern_return_t kr = IORegistryEntryGetParentEntry(
                     cur, kIOServicePlane, &parent);
                 IOObjectRelease(cur);
                 cur = (kr == KERN_SUCCESS) ? parent : 0;
             }
+            if (cur) IOObjectRelease(cur);
         }
         IOObjectRelease(entry);
     }
@@ -405,8 +406,8 @@ static int64_t wifi_link_speed_bps(const char *bsd_name) {
     SEL iface_sel = sel_registerName("interfaceWithName:");
     SEL name_sel = sel_registerName("stringWithUTF8String:");
     SEL rate_sel = sel_registerName("transmitRate");
-    if (!class_respondsToSelector(client_cls, shared_sel) ||
-        !class_respondsToSelector(string_cls, name_sel))
+    if (!class_getClassMethod(client_cls, shared_sel) ||
+        !class_getClassMethod(string_cls, name_sel))
         return -1;
     id client = send_id((id)client_cls, shared_sel);
     if (!client ||

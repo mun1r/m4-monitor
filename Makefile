@@ -15,7 +15,7 @@ ifeq ($(UNAME_S),Darwin)
   HOST_MACOS_MAJOR := $(shell sw_vers -productVersion 2>/dev/null | cut -d. -f1)
   MACOSX_DEPLOYMENT_TARGET ?= $(if $(HOST_MACOS_MAJOR),$(HOST_MACOS_MAJOR),15).0
   PLATFORM_CFLAGS := -mmacosx-version-min=$(MACOSX_DEPLOYMENT_TARGET)
-  PLATFORM_LDFLAGS := -mmacosx-version-min=$(MACOSX_DEPLOYMENT_TARGET) -framework IOKit -framework CoreFoundation -framework Foundation -framework SystemConfiguration -framework CoreWLAN
+  PLATFORM_LDFLAGS := -mmacosx-version-min=$(MACOSX_DEPLOYMENT_TARGET) -framework IOKit -framework CoreFoundation -framework Foundation -framework SystemConfiguration -framework CoreWLAN -lobjc
   # Tune for the build machine's chip only when it is an M4 (the target
   # Mac mini); CI runners on older chips keep the generic arm64 baseline
   # so their smoke test can still execute the binary.

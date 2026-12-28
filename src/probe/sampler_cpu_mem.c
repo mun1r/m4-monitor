@@ -557,17 +557,7 @@ void probe_cpu_on_wake(void) {
 #endif
 }
 
-/* ---- Swap (vm.swapusage) and process count (KERN_PROC_ALL) ----
- * Swap: sysctl vm.swapusage fills struct xsw_usage (xsu_total/xsu_used,
- * bytes) — the same source Activity Monitor's Swap Used comes from.
- * Processes: sysctl KERN_PROC_ALL enumerates every process, including
- * ones proc_listallpids silently omits when access is denied, so the
- * entry count is the complete total. The buffer is grow-only and the
- * enumeration runs at most every 2 s (it copies ~1 entry per process).
- * Threads: there is no complete unprivileged total — proc_pidinfo
- * PROC_PIDTASKINFO fails for other users' processes, so a summed
- * pti_threadnum would be a partial sum presented as a total. Report
- * unavailable instead; Processes alone is shown. */
+/* Cache swap usage and the KERN_PROC_ALL process count for two seconds. */
 #if defined(__APPLE__)
 static int64_t swap_used_bytes = -1, swap_total_bytes = -1;
 static double last_swap_refresh = -1000.0;
@@ -630,4 +620,3 @@ int64_t probe_swap_used_bytes(void) { return -1; }
 int64_t probe_swap_total_bytes(void) { return -1; }
 int64_t probe_process_count(void) { return -1; }
 #endif
-int64_t probe_thread_count(void) { return -1; }

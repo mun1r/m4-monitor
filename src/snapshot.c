@@ -43,7 +43,7 @@ Snapshot snapshot_empty(void) {
     s.mem_used = s.mem_app = s.mem_wired = s.mem_compressed = s.mem_cache = s.mem_free = -1;
     s.memory_pressure = -1;
     s.swap_used = s.swap_total = -1;
-    s.processes = s.threads = -1;
+    s.processes = -1;
     s.net_down = s.net_up = s.net_sess_down = s.net_sess_up = -1;
     s.eth_down = s.eth_up = s.eth_sess_down = s.eth_sess_up = -1;
     s.eth_link_bps = -1;
@@ -113,7 +113,6 @@ Snapshot sample_live(SampleMask mask, bool force_thermal) {
     if (s.swap_total >= 0 && s.swap_used > s.swap_total)
         s.swap_used = s.swap_total = -1; /* inconsistent pair: honest -- */
     s.processes = valid_nonneg(probe_process_count());
-    s.threads = valid_nonneg(probe_thread_count());
     s.net_down = valid_nonneg(probe_net_down_bps());
     s.net_up = valid_nonneg(probe_net_up_bps());
     s.net_sess_down = valid_nonneg(probe_net_session_down_bytes());
@@ -149,7 +148,7 @@ Snapshot sample_live(SampleMask mask, bool force_thermal) {
     s.fan_max = probe_fan_max_rpm();
     s.power_system = valid_watts_mw(probe_power_system_mw());
     s.power_adapter = valid_watts_mw(probe_power_adapter_mw());
-    {
+    if (mask & SAMPLE_THERMAL) {
         int64_t ts = probe_thermal_state();
         s.thermal_state = (ts >= 0 && ts <= 3) ? ts : -1;
         int64_t lpm = probe_low_power_mode();
@@ -220,28 +219,26 @@ static const char *format_one_dec(double v, const char *unit, char *buf, size_t 
     return format_scaled10((uint64_t)(v * 10.0 + 0.5), unit, buf, cap);
 }
 
-/* Decimal SI units, Apple standard (Finder/ByteCountFormatter file style):
- * 1 KB = 1000 B. Matches MiniMonitor so both apps agree on the same value. */
 const char *format_bytes(int64_t n, char *buf, size_t cap) {
     if (n < 0) return fmt_dash(buf, cap);
-    if (n < 1000) {
+    if (n < 1024) {
         StrBuf sb = fmt_sb(buf, cap);
         sb_put_u64(&sb, (uint64_t)n);
         sb_puts(&sb, " B");
         return buf;
     }
-    double kb = (double)n / 1000.0;
-    if (kb < 999.95) return format_one_dec(kb, "KB", buf, cap);
-    double mb = kb / 1000.0;
-    if (mb < 999.95) return format_one_dec(mb, "MB", buf, cap);
-    double gb = mb / 1000.0;
-    if (gb < 999.95) return format_one_dec(gb, "GB", buf, cap);
-    return format_one_dec(gb / 1000.0, "TB", buf, cap);
+    double kib = (double)n / 1024.0;
+    if (kib < 1024.0) return format_one_dec(kib, "KiB", buf, cap);
+    double mib = kib / 1024.0;
+    if (mib < 1024.0) return format_one_dec(mib, "MiB", buf, cap);
+    double gib = mib / 1024.0;
+    if (gib < 1024.0) return format_one_dec(gib, "GiB", buf, cap);
+    return format_one_dec(gib / 1024.0, "TiB", buf, cap);
 }
 
 const char *format_rate(int64_t bps, char *buf, size_t cap) {
     if (bps < 0) return fmt_dash(buf, cap);
-    if (bps < 1000) {
+    if (bps < 1024) {
         StrBuf sb = fmt_sb(buf, cap);
         sb_put_u64(&sb, (uint64_t)bps);
         sb_puts(&sb, " B/s");
@@ -479,7 +476,12 @@ static void sb_json_x100(StrBuf *out, int64_t v) {
     sb_putc(out, (char)('0' + (v % 10)));
 }
 
-static const char *fmt_opt_pct(int64_t v, char *buf, size_t cap) {
+const char *format_smart_status(int64_t status) {
+    if (status < 0) return "--";
+    return status == 1 ? "OK" : "WARNING";
+}
+
+const char *format_whole_percent(int64_t v, char *buf, size_t cap) {
     if (v < 0) return fmt_dash(buf, cap);
     StrBuf sb = fmt_sb(buf, cap);
     sb_put_u64(&sb, (uint64_t)v);
@@ -487,7 +489,7 @@ static const char *fmt_opt_pct(int64_t v, char *buf, size_t cap) {
     return buf;
 }
 
-static const char *fmt_opt_i64(int64_t v, char *buf, size_t cap) {
+const char *format_count(int64_t v, char *buf, size_t cap) {
     if (v < 0) return fmt_dash(buf, cap);
     StrBuf sb = fmt_sb(buf, cap);
     sb_put_u64(&sb, (uint64_t)v);
@@ -503,9 +505,7 @@ void snapshot_text(const Snapshot *s, StrBuf *out) {
     else sb_puts(out, "uptime_seconds: --\n");
     sb_printf(out, "load_average: %s\n",
         format_loadavg(s->load_1m_x100, s->load_5m_x100, s->load_15m_x100, b1, sizeof(b1)));
-    sb_printf(out, "processes: %s threads: %s\n",
-        fmt_opt_i64(s->processes, b1, sizeof(b1)),
-        fmt_opt_i64(s->threads, b2, sizeof(b2)));
+    sb_printf(out, "processes: %s\n", format_count(s->processes, b1, sizeof(b1)));
     sb_printf(out, "cpu_percent: %s\n", format_percent_x10(s->cpu_x10, b1, sizeof(b1)));
     if (s->core_count > 0) {
         if (s->p_cores > 0 || s->e_cores > 0) {
@@ -600,15 +600,14 @@ void snapshot_text(const Snapshot *s, StrBuf *out) {
         format_watts_mw(s->soc_ane, b4, sizeof(b4)),
         format_watts_mw(s->soc_dram, b5, sizeof(b5)),
         format_watts_mw(s->soc_dcs, b6, sizeof(b6)));
-    const char *smart_st = s->smart_status_ok < 0 ? "--" : (s->smart_status_ok == 1 ? "OK" : "WARNING");
     char b7[48], b8[48];
     sb_printf(out, "smart: status %s model %s wear_remaining %s percentage_used %s spare %s spare_threshold %s media_errors %s written %s read %s temperature %s\n",
-        smart_st, s->smart_model[0] ? s->smart_model : "--",
-        fmt_opt_pct(s->smart_wear_remaining, b1, sizeof(b1)),
-        fmt_opt_pct(s->smart_percentage_used, b2, sizeof(b2)),
-        fmt_opt_pct(s->smart_spare, b3, sizeof(b3)),
-        fmt_opt_pct(s->smart_spare_threshold, b4, sizeof(b4)),
-        fmt_opt_i64(s->smart_media_errors, b5, sizeof(b5)),
+        format_smart_status(s->smart_status_ok), s->smart_model[0] ? s->smart_model : "--",
+        format_whole_percent(s->smart_wear_remaining, b1, sizeof(b1)),
+        format_whole_percent(s->smart_percentage_used, b2, sizeof(b2)),
+        format_whole_percent(s->smart_spare, b3, sizeof(b3)),
+        format_whole_percent(s->smart_spare_threshold, b4, sizeof(b4)),
+        format_count(s->smart_media_errors, b5, sizeof(b5)),
         format_tb_x100(s->smart_written_tb_x100, b6, sizeof(b6)),
         format_tb_x100(s->smart_read_tb_x100, b7, sizeof(b7)),
         format_temp_x10(s->smart_temp_c_x10, true, b8, sizeof(b8)));
@@ -622,7 +621,6 @@ void snapshot_json(const Snapshot *s, StrBuf *out) {
     sb_json_x100(out, s->load_5m_x100); sb_putc(out, ',');
     sb_json_x100(out, s->load_15m_x100);
     sb_puts(out, "],\"processes\":"); sb_json_i64(out, s->processes);
-    sb_puts(out, ",\"threads\":"); sb_json_i64(out, s->threads);
     sb_puts(out, ",\"cpu_percent\":"); sb_json_x10(out, s->cpu_x10);
     sb_puts(out, ",\"cpu_p_percent\":"); sb_json_x10(out, s->cpu_p_x10);
     sb_puts(out, ",\"cpu_e_percent\":"); sb_json_x10(out, s->cpu_e_x10);

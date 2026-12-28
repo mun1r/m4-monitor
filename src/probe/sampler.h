@@ -5,6 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+enum { THERMAL_MIN_SECONDS = 6, SMART_MIN_SECONDS = 60 };
+
 typedef enum {
     PROBE_CORE_UNKNOWN = 0,
     PROBE_CORE_E = 1,
@@ -96,7 +98,6 @@ int64_t probe_smart_wear_remaining(void);
 int64_t probe_smart_written_tb_x100(void);
 int64_t probe_swap_total_bytes(void); /* vm.swapusage, -1 unavailable */
 int64_t probe_swap_used_bytes(void);
-int64_t probe_thread_count(void); /* -1: no complete unprivileged total */
 int64_t probe_soc_ane_mw(void);
 int64_t probe_soc_cpu_mw(void);
 int64_t probe_soc_dcs_mw(void);

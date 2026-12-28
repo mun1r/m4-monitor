@@ -15,11 +15,11 @@ static void test_formatters(void) {
     char b[64];
     assert(strcmp(format_bytes(-1, b, sizeof(b)), "--") == 0);
     assert(strcmp(format_bytes(542, b, sizeof(b)), "542 B") == 0);
-    assert(strcmp(format_bytes(1500, b, sizeof(b)), "1.5 KB") == 0);
-    assert(strcmp(format_bytes(1099511627776LL, b, sizeof(b)), "1.1 TB") == 0);
+    assert(strcmp(format_bytes(1536, b, sizeof(b)), "1.5 KiB") == 0);
+    assert(strcmp(format_bytes(1099511627776LL, b, sizeof(b)), "1.0 TiB") == 0);
     assert(strcmp(format_rate(542, b, sizeof(b)), "542 B/s") == 0);
-    assert(strcmp(format_rate(1500, b, sizeof(b)), "1.5 KB/s") == 0);
-    assert(strcmp(format_rate(10000, b, sizeof(b)), "10.0 KB/s") == 0);
+    assert(strcmp(format_rate(1536, b, sizeof(b)), "1.5 KiB/s") == 0);
+    assert(strcmp(format_rate(10240, b, sizeof(b)), "10.0 KiB/s") == 0);
     assert(strcmp(format_percent_x10(-1, b, sizeof(b)), "--") == 0);
     assert(strcmp(format_percent_x10(123, b, sizeof(b)), "12.3%") == 0);
     assert(strcmp(format_temp_x10(487, false, b, sizeof(b)), "48.7 °C") == 0);
@@ -186,10 +186,6 @@ static void test_render_frame_smoke(void) {
     s.snap.gpu_renderer_x10 = 130;
     s.snap.gpu_tiler_x10 = 140;
     s.snap.gpu_mem_in_use = 277243494;
-    s.snap.thermal_state = 0; s.snap.low_power_mode = 0; s.snap.memory_pressure = 1;
-    s.snap.processes = 812; s.snap.swap_used = 1073741824LL; s.snap.swap_total = 2147483648LL;
-    s.snap.eth_link_bps = 1000000000LL; s.snap.wifi_link_bps = 866000000LL;
-    s.snap.fan_rpm = 1200;
     s.interval_s = 2;
     s.color = true;
     s.ascii = false;
@@ -199,27 +195,20 @@ static void test_render_frame_smoke(void) {
     sb_init(&sb, fbuf, sizeof(fbuf));
     render_frame(&s, 120, 30, &sb);
     assert(contains(sb.data, "M4 Monitor"));
-    assert(contains(sb.data, "Load Average (1m 5m 15m) 1.86 1.68 1.66"));
+    assert(contains(sb.data, "load 1.86 1.68 1.66"));
     assert(contains(sb.data, "Total "));
-    assert(contains(sb.data, "Read "));
+    assert(contains(sb.data, "I/O  read "));
     assert(contains(sb.data, "Storage "));
-    assert(contains(sb.data, "Wear Remaining "));
-    assert(contains(sb.data, "Percentage Used "));
+    assert(contains(sb.data, "Life "));
+    assert(contains(sb.data, "wear "));
     assert(!contains(sb.data, "used --"));
-    assert(contains(sb.data, "Thermal State ") && contains(sb.data, "Nominal"));
-    assert(contains(sb.data, "Low Power Mode ") && contains(sb.data, "Off"));
-    assert(contains(sb.data, "Memory Pressure ") && contains(sb.data, "Normal"));
-    assert(contains(sb.data, "Processes 812"));
-    assert(contains(sb.data, "Swap Used ") && contains(sb.data, "1.1 GB / 2.1 GB"));
-    assert(contains(sb.data, "Link Speed Ethernet ") && contains(sb.data, "1 Gbps"));
-    assert(contains(sb.data, "Wi-Fi ") && contains(sb.data, "866 Mbps"));
-    assert(contains(sb.data, "Fan ") && contains(sb.data, "1200 RPM"));
-    assert(!contains(sb.data, "DCS"));
-    assert(!contains(sb.data, "ANE"));
-    assert(!contains(sb.data, "SoC"));
+    assert(contains(sb.data, "P-Core  "));
+    assert(contains(sb.data, "SoC Die "));
+    assert(contains(sb.data, "scale 0–100 °C"));
+    assert(contains(sb.data, "bars: share of SoC"));
     assert(contains(sb.data, "4m42s "));
     assert(contains(sb.data, "compact"));
-    assert(contains(sb.data, "refresh 2s · power 6s"));
+    assert(contains(sb.data, "refresh 2s · therm/power >=6s"));
     assert(count_lines(sb.data) <= 30);
 
     s.diag = true;
@@ -234,19 +223,17 @@ static void test_render_frame_smoke(void) {
     assert(contains(sb.data, "M4 Monitor"));
     assert(contains(sb.data, "CPU   "));
     assert(contains(sb.data, "GPU   "));
-    assert(contains(sb.data, "Memory "));
+    assert(contains(sb.data, "· mem "));
     assert(contains(sb.data, "Memory"));
     assert(contains(sb.data, "Network"));
     assert(contains(sb.data, "Disk"));
-    assert(contains(sb.data, "Thermal State ") && contains(sb.data, "Nominal"));
-    assert(contains(sb.data, "Processes ") && contains(sb.data, "812"));
-    assert(!contains(sb.data, "DCS"));
-    assert(!contains(sb.data, "ANE"));
+    assert(contains(sb.data, "Thermal"));
+    assert(contains(sb.data, "· GPU "));
     assert(contains(sb.data, "Power "));
     assert(contains(sb.data, "SMART "));
-    assert(contains(sb.data, "Wear Remaining "));
-    assert(contains(sb.data, "Data Written"));
-    assert(!contains(sb.data, "Percentage Used"));
+    assert(contains(sb.data, "· Life "));
+    assert(contains(sb.data, "written"));
+    assert(!contains(sb.data, "wear "));
     assert(!contains(sb.data, "°C"));
     assert(contains(sb.data, "full"));
 }
@@ -265,24 +252,23 @@ static void test_layout_fit_and_toggle(void) {
     s.color = false;
     s.ascii = true;
 
-    assert(auto_compact_needed(80, 20, false) == true);
-    assert(auto_compact_needed(80, 21, false) == false);
-    assert(auto_compact_needed(120, 18, false) == true);
-    assert(auto_compact_needed(120, 19, false) == false);
+    assert(auto_compact_needed(80, 24, false) == true);
+    assert(auto_compact_needed(80, 30, false) == false);
+    assert(auto_compact_needed(120, 24, false) == false);
 
     static char fbuf[32768];
     StrBuf sb;
     sb_init(&sb, fbuf, sizeof(fbuf));
-    render_frame(&s, 80, 20, &sb);
-    assert(count_lines(sb.data) <= 20);
-    assert(!contains(sb.data, "Nominal"));
+    render_frame(&s, 80, 24, &sb);
+    assert(count_lines(sb.data) <= 24);
+    assert(contains(sb.data, "Thermal"));
     assert(!contains(sb.data, "█"));
     assert(contains(sb.data, "?"));
 
     assert(handle_key_byte(&s, 'c') == KEY_REDRAW);
     assert(s.force_full == true && s.compact == false);
     sb_init(&sb, fbuf, sizeof(fbuf));
-    render_frame(&s, 80, 20, &sb);
+    render_frame(&s, 80, 24, &sb);
     assert(contains(sb.data, "Memory"));
     assert(handle_key_byte(&s, 'c') == KEY_REDRAW);
     assert(s.force_full == false && s.compact == false);
@@ -329,9 +315,9 @@ static void assert_clean_fit(TuiState *s, int64_t w, int64_t h) {
     assert(count_lines(sb.data) <= h);
     assert(max_line_cols(sb.data) <= w);
     strip_ansi(sb.data, plain, sizeof(plain));
-    assert(!contains(plain, "Write  "));
-    assert(!contains(plain, "Write │"));
-    assert(!contains(plain, "Write\n"));
+    assert(!contains(plain, "write  "));
+    assert(!contains(plain, "write │"));
+    assert(!contains(plain, "write\n"));
     assert(!contains(plain, "↑ │"));
     assert(!contains(plain, "↑  │"));
     assert(!contains(plain, "↑\n"));
@@ -374,9 +360,6 @@ static void test_high_load_no_dangling_and_fit(void) {
     s.snap.temp_pmu2 = 744; s.snap.temp_ssd = 634;
     s.snap.fan_rpm = 4900; s.snap.fan_max = 4900;
     s.snap.power_system = 38750; s.snap.power_adapter = 39280;
-    s.snap.thermal_state = 2; s.snap.low_power_mode = 1; s.snap.memory_pressure = 2;
-    s.snap.processes = 1234; s.snap.swap_used = 3221225472LL; s.snap.swap_total = 4294967296LL;
-    s.snap.eth_link_bps = 2500000000LL; s.snap.wifi_link_bps = 1201000000LL;
     s.snap.soc_package = 25520; s.snap.soc_cpu = 15150; s.snap.soc_gpu = 8080;
     s.snap.soc_ane = 1000; s.snap.soc_dram = 1290; s.snap.soc_dcs = -1;
     s.snap.smart_status_ok = 1; s.snap.smart_wear_remaining = 100; s.snap.smart_percentage_used = 0;
@@ -385,13 +368,10 @@ static void test_high_load_no_dangling_and_fit(void) {
     snprintf(s.snap.smart_model, sizeof(s.snap.smart_model), "APPLE SSD AP0256Z");
     s.interval_s = 2; s.color = true; s.ascii = false;
 
-    assert_clean_fit(&s, 120, 24);
-    assert_clean_fit(&s, 120, 23);
-    assert_clean_fit(&s, 120, 19);
-    assert_clean_fit(&s, 100, 23);
-    assert_clean_fit(&s, 80, 36);
-    assert_clean_fit(&s, 80, 35);
-    assert_clean_fit(&s, 80, 21);
+    assert_clean_fit(&s, 120, 30);
+    assert_clean_fit(&s, 120, 36);
+    assert_clean_fit(&s, 100, 29);
+    assert_clean_fit(&s, 80, 30);
     assert_clean_fit(&s, 80, 48);
     assert_clean_fit(&s, 56, 30);
     s.force_full = true;
@@ -405,49 +385,59 @@ static void test_high_load_no_dangling_and_fit(void) {
     assert_clean_fit(&s, 36, 12);
     assert_clean_fit(&s, 30, 12);
 
-    /* Compact: no temperature cues; Swap Used prioritized over breakdown */
     static char fbuf[32768], plain[32768];
     StrBuf sb;
+    /* Both layouts must preserve SMART status without relying on color. */
+    for (int compact = 0; compact <= 1; compact++) {
+        s.compact = compact;
+        const char *prefix = compact ? "SMART   " : "SMART ";
+        const char *labels[] = { "--", "WARNING", "OK" };
+        for (int status = -1; status <= 1; status++) {
+            s.snap.smart_status_ok = status;
+            sb_init(&sb, fbuf, sizeof(fbuf));
+            render_frame(&s, 120, 30, &sb);
+            strip_ansi(sb.data, plain, sizeof(plain));
+            char expected[32];
+            snprintf(expected, sizeof(expected), "%s%s", prefix, labels[status + 1]);
+            assert(contains(plain, expected));
+        }
+    }
+
+    /* Compact non-color thermal cues (! critical, * warm) and mem comp */
     sb_init(&sb, fbuf, sizeof(fbuf));
     render_frame(&s, 120, 30, &sb);
     strip_ansi(sb.data, plain, sizeof(plain));
-    assert(!contains(plain, "98.5"));
-    assert(contains(plain, "Swap Used 3.2 GB / 4.3 GB"));
+    assert(contains(plain, "98.5°!"));
+    assert(contains(plain, "75.0°*"));
+    assert(contains(plain, "comp 2.6 GiB"));
 
-    /* Full: only verified metrics — Thermal State yes, DCS/ANE/SoC no */
+    /* Full: DCS hidden when < 0, shown when >= 0, SMART wear 0% instead of used 0% */
     s.compact = false;
     sb_init(&sb, fbuf, sizeof(fbuf));
     render_frame(&s, 120, 30, &sb);
     strip_ansi(sb.data, plain, sizeof(plain));
-    assert(contains(plain, "Thermal State Serious"));
-    assert(contains(plain, "Low Power Mode On"));
-    assert(contains(plain, "Memory Pressure Warning"));
-    assert(!contains(plain, "DCS"));
-    assert(!contains(plain, "ANE"));
-    assert(!contains(plain, "SoC"));
-    assert(contains(plain, "Percentage Used 0%"));
+    assert(!contains(plain, "DCS    "));
+    assert(contains(plain, "wear 0%"));
     assert(!contains(plain, "used 0%"));
 
-    /* Even with CLPC values present, breakdown never renders. */
-    s.snap.soc_dcs = 250; s.snap.soc_ane = 1000;
+    s.snap.processes = 812;
+    s.snap.memory_pressure = 2;
+    s.snap.swap_used = 1073741824LL;
+    s.snap.eth_link_bps = 1000000000LL;
+    s.snap.wifi_link_bps = 866000000;
+    s.snap.thermal_state = 1;
+    s.snap.low_power_mode = 1;
+    s.snap.soc_dcs = 250;
     sb_init(&sb, fbuf, sizeof(fbuf));
-    render_frame(&s, 120, 24, &sb);
+    render_frame(&s, 120, 30, &sb);
     strip_ansi(sb.data, plain, sizeof(plain));
-    assert(!contains(plain, "DCS"));
-    assert(!contains(plain, "ANE"));
-    assert(contains(plain, "Adapter"));
-    assert(contains(plain, "Link Speed Ethernet 2.5 Gbps"));
-    assert(contains(plain, "Fan 4900 RPM"));
-    assert(contains(plain, "Swap Used 3.2 GB / 4.3 GB"));
-    assert(contains(plain, "Processes 1234"));
-    assert(count_lines(sb.data) <= 24);
-    sb_init(&sb, fbuf, sizeof(fbuf));
-    render_frame(&s, 80, 36, &sb);
-    strip_ansi(sb.data, plain, sizeof(plain));
-    assert(contains(plain, "Adapter"));
-    assert(contains(plain, "Thermal State Serious"));
-    assert(contains(plain, "Link Speed Ethernet 2.5 Gbps"));
-    assert(count_lines(sb.data) <= 36);
+    assert(contains(plain, "DCS    "));
+    assert(contains(plain, "812 processes"));
+    assert(contains(plain, "pressure Warning"));
+    assert(contains(plain, "swap 1.0 GiB"));
+    assert(contains(plain, "Eth 1 Gbps  Wi-Fi 866 Mbps"));
+    assert(contains(plain, "Fair  scale"));
+    assert(contains(plain, "low power On"));
 
     /* Light theme must not emit dark INK_TEXT (#d5dcf5) escape */
     s.light_theme = true;
@@ -472,7 +462,6 @@ static void test_json_nulls_and_version(void) {
     assert(contains(sb.data, "\"memory_pressure\":null"));
     assert(contains(sb.data, "\"memory_pressure_level\":null"));
     assert(contains(sb.data, "\"processes\":null"));
-    assert(contains(sb.data, "\"threads\":null"));
     assert(contains(sb.data, "\"swap_used_bytes\":null"));
     assert(contains(sb.data, "\"swap_total_bytes\":null"));
     assert(contains(sb.data, "\"link_speed_bps\":null"));
@@ -488,7 +477,6 @@ static void test_json_nulls_and_version(void) {
     assert(contains(sb.data, "\"memory_pressure\":\"Critical\""));
     assert(contains(sb.data, "\"memory_pressure_level\":4"));
     assert(contains(sb.data, "\"processes\":812"));
-    assert(contains(sb.data, "\"threads\":null"));
     assert(contains(sb.data, "\"swap_used_bytes\":1073741824"));
     assert(contains(sb.data, "\"swap_total_bytes\":2147483648"));
     assert(contains(sb.data, "\"link_speed_bps\":1000000000"));
@@ -498,11 +486,11 @@ static void test_json_nulls_and_version(void) {
     assert(contains(sb.data, "thermal_state: Fair"));
     assert(contains(sb.data, "low_power_mode: On"));
     assert(contains(sb.data, "memory_pressure: Critical (4)"));
-    assert(contains(sb.data, "processes: 812 threads: --"));
-    assert(contains(sb.data, "swap_used: 1.1 GB / 2.1 GB"));
+    assert(contains(sb.data, "processes: 812"));
+    assert(contains(sb.data, "swap_used: 1.0 GiB / 2.0 GiB"));
     assert(contains(sb.data, "link_speed 1 Gbps"));
     assert(contains(sb.data, "link_speed 866 Mbps"));
-    assert(strcmp(version_text(), "m4-monitor 1.0.2 (C11)\n") == 0);
+    assert(strcmp(version_text(), "m4-monitor " M4_MONITOR_VERSION " (C11)\n") == 0);
 }
 
 static void test_frame_diff_and_height_fit(void) {
