@@ -2,6 +2,7 @@
 #ifndef M4_MONITOR_CLI_H
 #define M4_MONITOR_CLI_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 typedef enum {
@@ -18,12 +19,28 @@ typedef enum {
     CLI_HELP,
     CLI_VERSION,
     CLI_INTERVAL,
-    CLI_COMPACT
+    CLI_COMPACT,
+    CLI_UNICODE,
+    CLI_ASCII,
+    CLI_THEME
 } CliAction;
+
+typedef enum {
+    GLYPH_AUTO = 0,
+    GLYPH_UNICODE = 1,
+    GLYPH_ASCII = 2
+} GlyphMode;
+
+typedef enum {
+    THEME_AUTO = 0,
+    THEME_DARK = 1,
+    THEME_LIGHT = 2
+} ThemeMode;
 
 const char *version_text(void);
 const char *help_text(void);
 int64_t parse_interval_s(const char *raw);
+bool parse_theme_mode(const char *raw, ThemeMode *out);
 CliAction arg_action(const char *arg);
 
 #endif /* M4_MONITOR_CLI_H */

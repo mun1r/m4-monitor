@@ -455,10 +455,10 @@ int64_t probe_diag_ip_count(void) { return diag_ip_count; }
 
 const char *probe_net_text(int64_t kind) {
     switch (kind) {
-        case 0: return eth_name;
-        case 1: return eth_ip;
-        case 2: return wifi_name;
-        case 3: return wifi_ip;
+        case PROBE_TEXT_ETH_NAME:  return eth_name;
+        case PROBE_TEXT_ETH_IP:    return eth_ip;
+        case PROBE_TEXT_WIFI_NAME: return wifi_name;
+        case PROBE_TEXT_WIFI_IP:   return wifi_ip;
         default: return "";
     }
 }

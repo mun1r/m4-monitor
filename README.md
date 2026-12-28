@@ -38,15 +38,21 @@ Uninstall:
 m4-monitor                  # Full TUI (2s refresh, q to quit, c to toggle compact)
 m4-monitor --compact        # Compact 1-card mode (great for split panes, ~12 rows)
 m4-monitor --interval 1     # 1s refresh
+m4-monitor --theme light    # Force high-contrast light palette (auto via COLORFGBG)
+m4-monitor --unicode        # Force Unicode glyphs (e.g. over SSH)
+m4-monitor --ascii          # Force ASCII glyphs
 m4-monitor --diag           # Show sampler timing & wake diagnostics footer
 m4-monitor --snapshot       # One-shot text snapshot
 m4-monitor --json           # One-shot JSON snapshot
-m4-monitor --help           # All options and diagnostic isolation flags
+m4-monitor --help           # All options and composable diagnostic isolation flags
 ```
+
+`--tui-no-net`, `--tui-no-disk`, `--tui-no-thermal`, and `--tui-no-gpu` are composable (combining `--tui-no-net --tui-no-disk` disables both).
 
 ## Accuracy Notes
 
-- **Refresh cadence**: CPU/GPU/memory/disk/network follow `--interval` (default 2 s); **thermal, fan, power, and SoC breakdown refresh every 6 s** (`6m` power sparkline window), SMART every 60 s.
+- **Refresh cadence**: CPU/GPU/memory/disk/network follow `--interval` (default 2 s); **thermal, fan, power, and SoC breakdown refresh every 6 s**, SMART every 60 s. Sparkline labels reflect the actual visible history window.
+- **AppleCLPC SoC power**: breakdown rails (`CPU`/`GPU`/`ANE`/`DRAM`/`DCS`/`Package`) are gated to verified macOS 27 report IDs (`os_major_version() == 27`); on other macOS releases they honestly report `--`.
 - **Unavailable metrics**: displayed as `--` with a hollow `┄` bar track, never a fake `0`.
 - **Session totals**: count only while running and awake; bytes transferred during pause (>15 s) or sleep are excluded, and rates show `--` once after resume/wake while a new baseline forms.
 - **Storage `used`**: `total - available` from `statvfs` (df-style), which **includes APFS purgeable space** and can differ from Finder.

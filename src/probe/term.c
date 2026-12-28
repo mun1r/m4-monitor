@@ -104,12 +104,29 @@ int64_t term_interrupted(void) {
     return sigstop_flag ? 1 : 0;
 }
 
+static int64_t dequeue_key(const unsigned char *queue, size_t *pos, size_t len) {
+    unsigned char ch = queue[(*pos)++];
+    if (ch == 0x1b && *pos < len) {
+        unsigned char next = queue[(*pos)++];
+        if (next == '[') {
+            while (*pos < len) {
+                unsigned char b = queue[(*pos)++];
+                if (b >= 0x40 && b <= 0x7e) break;
+            }
+        } else if (next == 'O') {
+            if (*pos < len) (*pos)++;
+        }
+        return -1;
+    }
+    return (int64_t)ch;
+}
+
 int64_t term_poll_key(int64_t timeout_ms) {
     /* Buffered input: one read drains a burst (escape sequences, paste)
      * instead of a poll+read syscall pair per byte. */
     static unsigned char queue[64];
     static size_t queue_pos = 0, queue_len = 0;
-    if (queue_pos < queue_len) return (int64_t)queue[queue_pos++];
+    if (queue_pos < queue_len) return dequeue_key(queue, &queue_pos, queue_len);
     struct pollfd pfd;
     pfd.fd = STDIN_FILENO;
     pfd.events = POLLIN;
@@ -123,8 +140,8 @@ int64_t term_poll_key(int64_t timeout_ms) {
         ssize_t n = read(STDIN_FILENO, queue, sizeof(queue));
         if (n > 0) {
             queue_len = (size_t)n;
-            queue_pos = 1;
-            return (int64_t)queue[0];
+            queue_pos = 0;
+            return dequeue_key(queue, &queue_pos, queue_len);
         }
         if (n == 0) return -2;
     }

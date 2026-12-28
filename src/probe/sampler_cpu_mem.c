@@ -84,9 +84,6 @@ int64_t probe_total_memory_bytes(void) {
 /* ---- CPU% total + per-core (E/P) x10, -1 = unavailable ---- */
 
 #define PROBE_MAX_CORES 64
-#define PROBE_CORE_UNKNOWN 0
-#define PROBE_CORE_E       1
-#define PROBE_CORE_P       2
 
 static int64_t cpu_core_count = 0;
 static int64_t cpu_core_x10[PROBE_MAX_CORES];

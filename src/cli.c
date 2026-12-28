@@ -9,26 +9,33 @@ const char *version_text(void) {
 }
 
 const char *help_text(void) {
-    return "m4-monitor - monitor sistem CLI/TUI untuk Mac mini M4 (pure C11)\n\n"
-           "Penggunaan: m4-monitor [opsi]\n\n"
-           "Tanpa opsi: buka TUI (q/Q/Ctrl-C keluar, c compact/full, Space/p pause, +/- interval).\n\n"
-           "Opsi:\n"
-           "  --compact, -c       mode TUI kompak (1 kartu padat, cocok split pane)\n"
-           "  --snapshot          snapshot teks satu kali, lalu keluar\n"
-           "  --json              snapshot JSON satu kali, lalu keluar\n"
-           "  --interval <1..10>  interval refresh TUI dalam detik (default 2)\n"
-           "  --tui               TUI penuh (sama seperti tanpa opsi)\n"
-           "  --diag              tampilkan footer diagnostik di TUI\n"
-           "  --help, -h          tampilkan bantuan ini\n"
-           "  --version, -V       tampilkan versi\n\n"
-           "Mode diagnostik (isolasi sampler):\n"
-           "  --tui-no-net        tanpa refresh network\n"
-           "  --tui-no-disk       tanpa refresh disk/SMART\n"
-           "  --tui-min           CPU + memory saja\n"
-           "  --tui-no-thermal    tanpa refresh suhu/power\n"
-           "  --tui-no-gpu        tanpa refresh GPU/SMART\n\n"
-           "Lingkungan: NO_COLOR=1 mematikan warna; TERM=dumb memakai glyph ASCII.\n"
-           "Catatan: suhu/power/SoC refresh tiap 6 detik; metrik lain mengikuti interval.\n";
+    return "m4-monitor - CLI/TUI system monitor for Mac mini M4 (pure C11)\n\n"
+           "Usage: m4-monitor [options]\n\n"
+           "Without options: open TUI (q/Q/Ctrl-C quit, c compact/full, Space/p pause, +/- interval).\n\n"
+           "Options:\n"
+           "  --compact, -c           compact 1-card TUI mode (ideal for split panes)\n"
+           "  --snapshot              one-shot plain-text snapshot, then exit\n"
+           "  --json                  one-shot JSON snapshot, then exit\n"
+           "  --interval <1..10>      TUI refresh interval in seconds (default 2)\n"
+           "  --unicode               force Unicode box-drawing and block glyphs\n"
+           "  --ascii                 force ASCII glyphs\n"
+           "  --theme <dark|light>    color theme (default: auto via COLORFGBG)\n"
+           "  --tui                   full TUI (same as no options)\n"
+           "  --diag                  show sampler timing diagnostics footer in TUI\n"
+           "  --help, -h              show this help\n"
+           "  --version, -V           show version\n\n"
+           "Diagnostic flags (composable; isolate samplers):\n"
+           "  --tui-no-net            skip network refresh\n"
+           "  --tui-no-disk           skip disk and SMART refresh\n"
+           "  --tui-min               CPU and memory only\n"
+           "  --tui-no-thermal        skip thermal, fan, and power refresh\n"
+           "  --tui-no-gpu            skip GPU and SMART refresh\n\n"
+           "Environment:\n"
+           "  NO_COLOR=1              disable color output\n"
+           "  TERM=dumb               disable color and use ASCII glyphs\n"
+           "  SSH_CONNECTION/SSH_TTY  auto-select ASCII glyphs (override with --unicode)\n"
+           "  COLORFGBG               auto-detect light theme when background >= 7\n\n"
+           "Note: thermal/fan/power/SoC refresh every 6s; other metrics follow --interval.\n";
 }
 
 int64_t parse_interval_s(const char *raw) {
@@ -41,6 +48,13 @@ int64_t parse_interval_s(const char *raw) {
     while (*end && isspace((unsigned char)*end)) end++;
     if (*end != '\0') return -1;
     return (v >= 1 && v <= 10) ? (int64_t)v : -1;
+}
+
+bool parse_theme_mode(const char *raw, ThemeMode *out) {
+    if (!raw || !out) return false;
+    if (strcmp(raw, "dark") == 0) { *out = THEME_DARK; return true; }
+    if (strcmp(raw, "light") == 0) { *out = THEME_LIGHT; return true; }
+    return false;
 }
 
 CliAction arg_action(const char *arg) {
@@ -58,5 +72,8 @@ CliAction arg_action(const char *arg) {
     if (strcmp(arg, "--version") == 0 || strcmp(arg, "-V") == 0) return CLI_VERSION;
     if (strcmp(arg, "--interval") == 0) return CLI_INTERVAL;
     if (strcmp(arg, "--compact") == 0 || strcmp(arg, "-c") == 0) return CLI_COMPACT;
+    if (strcmp(arg, "--unicode") == 0) return CLI_UNICODE;
+    if (strcmp(arg, "--ascii") == 0) return CLI_ASCII;
+    if (strcmp(arg, "--theme") == 0) return CLI_THEME;
     return CLI_UNKNOWN;
 }
