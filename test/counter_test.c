@@ -121,12 +121,23 @@ static void test_iface_add_and_remove(void) {
     assert(sin == 1000 && sout == 400);
 }
 
+static void test_implausible_jump_is_reset(void) {
+    ProbeCounterState st; memset(&st, 0, sizeof(st));
+    int64_t rin = 0, rout = 0; uint64_t sin = 0, sout = 0;
+    ProbeSample s1[] = { { 1, 1000, 2000 } };
+    ProbeSample s2[] = { { 1, 1000 + 200ULL*1024*1024*1024, 4000 } };
+    probe_counter_update(&st, s1, 1, 10.0, &rin, &rout, &sin, &sout);
+    assert(probe_counter_update(&st, s2, 1, 12.0, &rin, &rout, &sin, &sout) == 0);
+    assert(sin == 0 && sout == 2000);
+}
+
 int main(void) {
     test_sat_add_and_hash();
     test_baseline_and_normal_rate();
     test_counter_reset_preserves_session();
     test_pause_gap_and_wake_rebase();
     test_iface_add_and_remove();
-    printf("counter_test: 5 passed, 0 failed\n");
+    test_implausible_jump_is_reset();
+    printf("counter_test: 6 passed, 0 failed\n");
     return 0;
 }

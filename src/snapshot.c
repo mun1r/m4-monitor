@@ -417,8 +417,10 @@ static const char *fmt_opt_i64(int64_t v, char *buf, size_t cap) {
 void snapshot_text(const Snapshot *s, StrBuf *out) {
     char b1[48], b2[48], b3[48], b4[48], b5[48], b6[48];
     sb_puts(out, "M4 monitor snapshot\n");
-    sb_printf(out, "logical_cpus: %" PRId64 "\n", s->cpus);
-    sb_printf(out, "uptime_seconds: %" PRId64 "\n", s->uptime);
+    if (s->cpus >= 0) sb_printf(out, "logical_cpus: %" PRId64 "\n", s->cpus);
+    else sb_puts(out, "logical_cpus: --\n");
+    if (s->uptime >= 0) sb_printf(out, "uptime_seconds: %" PRId64 "\n", s->uptime);
+    else sb_puts(out, "uptime_seconds: --\n");
     sb_printf(out, "load_average: %s\n",
         format_loadavg(s->load_1m_x100, s->load_5m_x100, s->load_15m_x100, b1, sizeof(b1)));
     sb_printf(out, "cpu_percent: %s\n", format_percent_x10(s->cpu_x10, b1, sizeof(b1)));
@@ -555,10 +557,14 @@ void snapshot_json(const Snapshot *s, StrBuf *out) {
     sb_puts(out, ",\"ipv4\":"); append_json_str(out, s->eth_ip);
     sb_puts(out, ",\"down_bps\":"); sb_json_i64(out, s->eth_down);
     sb_puts(out, ",\"up_bps\":"); sb_json_i64(out, s->eth_up);
+    sb_puts(out, ",\"session_down_bytes\":"); sb_json_i64(out, s->eth_sess_down);
+    sb_puts(out, ",\"session_up_bytes\":"); sb_json_i64(out, s->eth_sess_up);
     sb_puts(out, "},\"wifi\":{\"interface\":"); append_json_str(out, s->wifi_name);
     sb_puts(out, ",\"ipv4\":"); append_json_str(out, s->wifi_ip);
     sb_puts(out, ",\"down_bps\":"); sb_json_i64(out, s->wifi_down);
     sb_puts(out, ",\"up_bps\":"); sb_json_i64(out, s->wifi_up);
+    sb_puts(out, ",\"session_down_bytes\":"); sb_json_i64(out, s->wifi_sess_down);
+    sb_puts(out, ",\"session_up_bytes\":"); sb_json_i64(out, s->wifi_sess_up);
     sb_puts(out, "},\"disk_read_bps\":"); sb_json_i64(out, s->disk_read);
     sb_puts(out, ",\"disk_write_bps\":"); sb_json_i64(out, s->disk_write);
     sb_puts(out, ",\"disk_session_read_bytes\":"); sb_json_i64(out, s->disk_sess_read);

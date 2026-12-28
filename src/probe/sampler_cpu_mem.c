@@ -227,7 +227,7 @@ int64_t probe_cpu_percent_x10(void) {
     if (now < 0) return -1;
     if (prev_info && prev_cpu_time >= 0) {
         double elapsed = now - prev_cpu_time;
-        if (elapsed < 0.4) return -1; /* baseline not advanced */
+        if (elapsed < 0.4) { clear_cpu_core_pcts(); return -1; } /* no stale per-core */
         if (elapsed > 15.0) {
             vm_deallocate(mach_task_self_, (vm_address_t)prev_info,
                           (vm_size_t)prev_info_count * sizeof(integer_t));
