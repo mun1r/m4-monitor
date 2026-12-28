@@ -11,9 +11,9 @@ No `sudo` required.
 - **Memory**: Activity Monitor formula (`App + Wired + Compressed`) plus `Cached` and `Free`
 - **Network**: 64-bit `NET_RT_IFLIST2`, simultaneous Ethernet + Wi-Fi interface/IPv4/rate/session tracking
 - **Disk & SMART**: physical `IOBlockStorageDriver` live read/write + session totals, root `statvfs` capacity & free space, internal NVMe SMART health/wear/TBW/temperature
-- **Thermal & Fan**: AppleSMC P/E/GPU hotspot tiers + IOHID `PMU`/`PMU2`/`NAND` + fan RPM
-- **Power**: AppleSMC System (`PSTR`) & Adapter (`PDTR`/`PD0R`) + AppleCLPC SoC breakdown (`CPU`/`GPU`/`ANE`/`DRAM`/`DCS`/`Package`)
-- **Zero-allocation ANSI TUI**: Tokyo Night palette, neutral rounded borders, sub-cell eighth-block bars (`▏..█`), right-aligned sparklines with baseline, responsive 2-column / 1-column / compact card (`--compact` / `-c`, or auto-compact below 24 rows, below 56 columns, or one-column below 30 rows; `c` overrides explicitly) / tall layouts, synchronized frame output (`\x1b[?2026h`) for zero flicker, live shortcuts (`c` compact/full, `Space`/`p` pause/resume, `+`/`-` adjust interval 1–10s, `q`/`Q`/`Ctrl-C` clean exit with terminal restore), `NO_COLOR` & `TERM=dumb`/SSH ASCII fallback
+- **Power**: AppleSMC System (`PSTR`) & Adapter (`PDTR`/`PD0R`) only
+- **TUI shows verified metrics only**: temperatures/fan and the AppleCLPC SoC breakdown are not displayed (source identity not proven); they remain in `--snapshot`/`--json` raw data
+- **Zero-allocation ANSI TUI**: Tokyo Night palette, neutral rounded borders, sub-cell eighth-block bars (`▏..█`), right-aligned sparklines with baseline, responsive 2-column / 1-column / compact card (`--compact` / `-c`, or auto-compact below 19 rows, below 56 columns, or one-column below 21 rows; `c` overrides explicitly) / tall layouts, synchronized frame output (`\x1b[?2026h`) for zero flicker, live shortcuts (`c` compact/full, `Space`/`p` pause/resume, `+`/`-` adjust interval 1–10s, `q`/`Q`/`Ctrl-C` clean exit with terminal restore), `NO_COLOR` & `TERM=dumb`/SSH ASCII fallback
 - **CLI**: `--snapshot` (plain text) and `--json` (escaped JSON, `null` for unavailable metrics)
 
 ## Install (macOS Apple Silicon / Linux)
@@ -36,7 +36,7 @@ Uninstall:
 
 ```sh
 m4-monitor                  # Full TUI (2s refresh, q to quit, c to toggle compact)
-m4-monitor --compact        # Compact 1-card mode (great for split panes, ~12 rows)
+m4-monitor --compact        # Compact 1-card mode (great for split panes, ~11 rows)
 m4-monitor --interval 1     # 1s refresh
 m4-monitor --theme light    # Force high-contrast light palette (auto via COLORFGBG)
 m4-monitor --unicode        # Force Unicode glyphs (e.g. over SSH)
@@ -51,8 +51,8 @@ m4-monitor --help           # All options and composable diagnostic isolation fl
 
 ## Accuracy Notes
 
-- **Refresh cadence**: CPU/GPU/memory/disk/network follow `--interval` (default 2 s); **thermal, fan, power, and SoC breakdown refresh every 6 s**, SMART every 60 s. Sparkline labels reflect the actual visible history window.
-- **AppleCLPC SoC power**: breakdown rails (`CPU`/`GPU`/`ANE`/`DRAM`/`DCS`/`Package`) are gated to verified macOS 27 report IDs (`os_major_version() == 27`); on other macOS releases they honestly report `--`.
+- **Refresh cadence**: CPU/GPU/memory/disk/network follow `--interval` (default 2 s); **power refreshes every 6 s**, SMART every 60 s. Sparkline labels reflect the actual visible history window.
+- **Verified-only TUI**: six panels (CPU/GPU/Memory | Network/Disk/Power); detailed layout from 23 rows wide / 35 rows one-column.
 - **Unavailable metrics**: displayed as `--` with a hollow `┄` bar track, never a fake `0`.
 - **Session totals**: count only while running and awake; bytes transferred during pause (>15 s) or sleep are excluded, and rates show `--` once after resume/wake while a new baseline forms.
 - **Storage `used`**: `total - available` from `statvfs` (df-style), which **includes APFS purgeable space** and can differ from Finder.

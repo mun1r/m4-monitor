@@ -197,13 +197,13 @@ static void test_render_frame_smoke(void) {
     assert(contains(sb.data, "Life "));
     assert(contains(sb.data, "wear "));
     assert(!contains(sb.data, "used --"));
-    assert(contains(sb.data, "P-Core  "));
-    assert(contains(sb.data, "SoC Die "));
-    assert(contains(sb.data, "scale 0–100 °C"));
-    assert(contains(sb.data, "bars: share of SoC"));
+    assert(!contains(sb.data, "Thermal"));
+    assert(!contains(sb.data, "DCS"));
+    assert(!contains(sb.data, "ANE"));
+    assert(!contains(sb.data, "SoC"));
     assert(contains(sb.data, "4m42s "));
     assert(contains(sb.data, "compact"));
-    assert(contains(sb.data, "refresh 2s · therm/power 6s"));
+    assert(contains(sb.data, "refresh 2s · power 6s"));
     assert(count_lines(sb.data) <= 30);
 
     s.diag = true;
@@ -222,8 +222,9 @@ static void test_render_frame_smoke(void) {
     assert(contains(sb.data, "Memory"));
     assert(contains(sb.data, "Network"));
     assert(contains(sb.data, "Disk"));
-    assert(contains(sb.data, "Thermal"));
-    assert(contains(sb.data, "· GPU "));
+    assert(!contains(sb.data, "Thermal"));
+    assert(!contains(sb.data, "DCS"));
+    assert(!contains(sb.data, "ANE"));
     assert(contains(sb.data, "Power "));
     assert(contains(sb.data, "SMART "));
     assert(contains(sb.data, "· Life "));
@@ -247,23 +248,24 @@ static void test_layout_fit_and_toggle(void) {
     s.color = false;
     s.ascii = true;
 
-    assert(auto_compact_needed(80, 24, false) == true);
-    assert(auto_compact_needed(80, 30, false) == false);
-    assert(auto_compact_needed(120, 24, false) == false);
+    assert(auto_compact_needed(80, 20, false) == true);
+    assert(auto_compact_needed(80, 21, false) == false);
+    assert(auto_compact_needed(120, 18, false) == true);
+    assert(auto_compact_needed(120, 19, false) == false);
 
     static char fbuf[32768];
     StrBuf sb;
     sb_init(&sb, fbuf, sizeof(fbuf));
-    render_frame(&s, 80, 24, &sb);
-    assert(count_lines(sb.data) <= 24);
-    assert(contains(sb.data, "Thermal"));
+    render_frame(&s, 80, 20, &sb);
+    assert(count_lines(sb.data) <= 20);
+    assert(!contains(sb.data, "Thermal"));
     assert(!contains(sb.data, "█"));
     assert(contains(sb.data, "?"));
 
     assert(handle_key_byte(&s, 'c') == KEY_REDRAW);
     assert(s.force_full == true && s.compact == false);
     sb_init(&sb, fbuf, sizeof(fbuf));
-    render_frame(&s, 80, 24, &sb);
+    render_frame(&s, 80, 20, &sb);
     assert(contains(sb.data, "Memory"));
     assert(handle_key_byte(&s, 'c') == KEY_REDRAW);
     assert(s.force_full == false && s.compact == false);
@@ -363,10 +365,11 @@ static void test_high_load_no_dangling_and_fit(void) {
     snprintf(s.snap.smart_model, sizeof(s.snap.smart_model), "APPLE SSD AP0256Z");
     s.interval_s = 2; s.color = true; s.ascii = false;
 
-    assert_clean_fit(&s, 120, 30);
-    assert_clean_fit(&s, 120, 36);
-    assert_clean_fit(&s, 100, 29);
-    assert_clean_fit(&s, 80, 30);
+    assert_clean_fit(&s, 120, 23);
+    assert_clean_fit(&s, 120, 19);
+    assert_clean_fit(&s, 100, 23);
+    assert_clean_fit(&s, 80, 35);
+    assert_clean_fit(&s, 80, 21);
     assert_clean_fit(&s, 80, 48);
     assert_clean_fit(&s, 56, 30);
     s.force_full = true;
@@ -380,30 +383,43 @@ static void test_high_load_no_dangling_and_fit(void) {
     assert_clean_fit(&s, 36, 12);
     assert_clean_fit(&s, 30, 12);
 
-    /* Compact non-color thermal cues (! critical, * warm) and mem comp */
+    /* Compact: no thermal cues; mem comp still shown */
     static char fbuf[32768], plain[32768];
     StrBuf sb;
     sb_init(&sb, fbuf, sizeof(fbuf));
     render_frame(&s, 120, 30, &sb);
     strip_ansi(sb.data, plain, sizeof(plain));
-    assert(contains(plain, "98.5°!"));
-    assert(contains(plain, "75.0°*"));
+    assert(!contains(plain, "Thermal"));
+    assert(!contains(plain, "98.5"));
     assert(contains(plain, "comp 2.8 GB"));
 
-    /* Full: DCS row always present (-- when unavailable), SMART wear 0% instead of used 0% */
+    /* Full: only verified metrics — no Thermal/DCS/ANE/SoC; SMART wear 0% */
     s.compact = false;
     sb_init(&sb, fbuf, sizeof(fbuf));
     render_frame(&s, 120, 30, &sb);
     strip_ansi(sb.data, plain, sizeof(plain));
-    assert(contains(plain, "DCS    "));
+    assert(!contains(plain, "Thermal"));
+    assert(!contains(plain, "DCS"));
+    assert(!contains(plain, "ANE"));
+    assert(!contains(plain, "SoC"));
     assert(contains(plain, "wear 0%"));
     assert(!contains(plain, "used 0%"));
 
-    s.snap.soc_dcs = 250;
+    /* Even with CLPC values present, breakdown never renders. */
+    s.snap.soc_dcs = 250; s.snap.soc_ane = 1000;
     sb_init(&sb, fbuf, sizeof(fbuf));
-    render_frame(&s, 120, 30, &sb);
+    render_frame(&s, 120, 23, &sb);
     strip_ansi(sb.data, plain, sizeof(plain));
-    assert(contains(plain, "DCS    "));
+    assert(!contains(plain, "DCS"));
+    assert(!contains(plain, "ANE"));
+    assert(contains(plain, "Adapter"));
+    assert(count_lines(sb.data) <= 23);
+    sb_init(&sb, fbuf, sizeof(fbuf));
+    render_frame(&s, 80, 35, &sb);
+    strip_ansi(sb.data, plain, sizeof(plain));
+    assert(contains(plain, "Adapter"));
+    assert(!contains(plain, "Thermal"));
+    assert(count_lines(sb.data) <= 35);
 
     /* Light theme must not emit dark INK_TEXT (#d5dcf5) escape */
     s.light_theme = true;
