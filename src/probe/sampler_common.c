@@ -79,7 +79,7 @@ static void handle_wake(void) {
     probe_gpu_on_wake();
     probe_fan_on_wake();
     probe_cpu_on_wake();
-    probe_net_invalidate();
+    probe_net_on_wake();
     probe_disk_on_wake();
 }
 
@@ -99,30 +99,20 @@ int64_t probe_check_wake(void) {
     return woke;
 }
 
-int64_t probe_diag_wake_count(void) { return diag_wake_count; }
-
-static const char *text_for_kind(int64_t kind) {
-    switch (kind) {
-        case PROBE_TEXT_ETH_NAME:
-        case PROBE_TEXT_ETH_IP:
-        case PROBE_TEXT_WIFI_NAME:
-        case PROBE_TEXT_WIFI_IP:
-            return probe_net_text(kind);
-        case PROBE_TEXT_SMART_MODEL:
-            return probe_smart_model_text();
-        default:
-            return "";
-    }
+ProbeDiag probe_diag(void) {
+    ProbeDiag d = { -1, -1, -1, 0, 0, diag_wake_count };
+    probe_net_diag(&d.net_ms, &d.classify_count, &d.ip_count);
+    probe_disk_diag(&d.disk_ms, &d.smart_ms);
+    return d;
 }
 
-/* Copy sanitized printable ASCII text into a caller-supplied slice in one FFI call. */
-int64_t probe_copy_text(int64_t kind, uint8_t *buf, size_t cap) {
-    const char *s = text_for_kind(kind);
-    if (!s || !buf || cap == 0) return 0;
+void probe_copy_ascii(char *dst, size_t cap, const char *src) {
+    if (!dst || cap == 0) return;
+    if (!src) { dst[0] = '\0'; return; }
     size_t out = 0;
-    for (size_t i = 0; s[i] != '\0' && out < cap; i++) {
-        unsigned char c = (unsigned char)s[i];
-        if (c >= 32 && c <= 126) buf[out++] = c;
+    for (size_t i = 0; src[i] != '\0' && out < cap - 1; i++) {
+        unsigned char c = (unsigned char)src[i];
+        if (c >= 32 && c <= 126) dst[out++] = (char)c;
     }
-    return (int64_t)out;
+    dst[out] = '\0';
 }

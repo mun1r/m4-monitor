@@ -8,18 +8,6 @@
 #include "sampler.h"
 #include "sampler_internal.h"
 
-static inline double now_seconds(void) { return probe_now_seconds(); }
-static inline int64_t clamp_i64(uint64_t v) { return probe_clamp_i64(v); }
-#if !defined(__APPLE__)
-static inline uint64_t hash_name(const char *name) { return probe_hash_name(name); }
-#endif
-static inline int counter_update(ProbeCounterState *st, const ProbeSample *samples,
-                                 int n, double now,
-                                 int64_t *rate_in, int64_t *rate_out,
-                                 uint64_t *sess_in, uint64_t *sess_out) {
-    return probe_counter_update(st, samples, n, now, rate_in, rate_out, sess_in, sess_out);
-}
-
 static ProbeCounterState disk_state;
 static int disk_available = 0;
 static int64_t disk_read = -1, disk_write = -1;
@@ -40,6 +28,14 @@ static char smart_model[64] = "";
 static double last_smart_refresh = -1000.0;
 static int64_t diag_smart_ms = -1;
 
+static int disk_failed(void) {
+    disk_available = 0;
+    disk_read = disk_write = -1;
+    disk_state.has_baseline = 0;
+    disk_state.rebase_next = 1;
+    return 0;
+}
+
 static void refresh_root_capacity(double now) {
     if (now - last_root_refresh < 30.0) return; /* capacity is slow-moving */
     last_root_refresh = now;
@@ -49,8 +45,8 @@ static void refresh_root_capacity(double now) {
     __int128 total = (__int128)v.f_blocks * v.f_frsize;
     __int128 avail = (__int128)v.f_bavail * v.f_frsize;
     if (total <= 0 || avail < 0 || avail > total) return;
-    root_total = clamp_i64((uint64_t)total);
-    root_avail = clamp_i64((uint64_t)avail);
+    root_total = probe_clamp_i64((uint64_t)total);
+    root_avail = probe_clamp_i64((uint64_t)avail);
     root_used = root_total - root_avail; /* df-style; includes APFS purgeable */
 }
 
@@ -60,7 +56,6 @@ static void refresh_root_capacity(double now) {
 #include <IOKit/storage/IOBlockStorageDriver.h>
 #include <IOKit/storage/IOStorageDeviceCharacteristics.h>
 #include <IOKit/storage/IOStorageProtocolCharacteristics.h>
-static inline int cfnumber_i64(CFTypeRef ref, int64_t *out) { return probe_cfnumber_i64(ref, out); }
 static int cfstring_equals(CFTypeRef ref, CFStringRef expected) {
     return ref && CFGetTypeID(ref) == CFStringGetTypeID() &&
            CFStringCompare((CFStringRef)ref, expected, 0) == kCFCompareEqualTo;
@@ -134,19 +129,17 @@ static int cached_is_virtual(io_registry_entry_t entry, uint64_t id) {
     virt_cache_count++;
     return v;
 }
-int64_t probe_disk_refresh(void) {
-    double now = now_seconds();
+static int disk_refresh(void) {
+    double now = probe_now_seconds();
     if (now < 0) return 0;
     if (now - last_disk_refresh < 0.4) return disk_available ? 1 : 0;
     last_disk_refresh = now;
     refresh_root_capacity(now);
+    CFMutableDictionaryRef matching = IOServiceMatching("IOBlockStorageDriver");
     io_iterator_t iter = 0;
-    if (IOServiceGetMatchingServices(PROBE_IO_MAIN_PORT,
-            IOServiceMatching("IOBlockStorageDriver"), &iter) != KERN_SUCCESS) {
-        disk_available = 0; disk_read = disk_write = -1;
-        disk_state.has_baseline = 0;
-        return 0;
-    }
+    if (!matching ||
+        IOServiceGetMatchingServices(PROBE_IO_MAIN_PORT, matching, &iter) != KERN_SUCCESS)
+        return disk_failed();
     ProbeSample samples[PROBE_MAX_ENTS];
     int n = 0, ok = 1;
     io_registry_entry_t entry = 0;
@@ -170,10 +163,10 @@ int64_t probe_disk_refresh(void) {
             if (CFGetTypeID(stats) == CFDictionaryGetTypeID()) {
                 CFDictionaryRef dict = (CFDictionaryRef)stats;
                 readable =
-                    cfnumber_i64(CFDictionaryGetValue(dict,
+                    probe_cfnumber_i64(CFDictionaryGetValue(dict,
                         CFSTR(kIOBlockStorageDriverStatisticsBytesReadKey)),
                         &read_bytes) && read_bytes >= 0 &&
-                    cfnumber_i64(CFDictionaryGetValue(dict,
+                    probe_cfnumber_i64(CFDictionaryGetValue(dict,
                         CFSTR(kIOBlockStorageDriverStatisticsBytesWrittenKey)),
                         &write_bytes) && write_bytes >= 0;
             } else {
@@ -192,18 +185,14 @@ int64_t probe_disk_refresh(void) {
         IOObjectRelease(entry);
     }
     IOObjectRelease(iter);
-    if (!ok || n == 0) {
-        disk_available = 0; disk_read = disk_write = -1;
-        disk_state.has_baseline = 0;
-        return 0;
-    }
+    if (!ok || n == 0) return disk_failed();
     uint64_t si = 0, so = 0;
-    counter_update(&disk_state, samples, n, now,
-                   &disk_read, &disk_write, &si, &so);
-    disk_sess_read = clamp_i64(si);
-    disk_sess_write = clamp_i64(so);
+    probe_counter_update(&disk_state, samples, n, now,
+                         &disk_read, &disk_write, &si, &so);
+    disk_sess_read = probe_clamp_i64(si);
+    disk_sess_write = probe_clamp_i64(so);
     disk_available = 1;
-    double done = now_seconds();
+    double done = probe_now_seconds();
     if (done >= now) diag_disk_ms = (int64_t)((done - now) * 1000.0);
     return 1;
 }
@@ -502,7 +491,7 @@ static int fill_smart_state(const ProbeNVMeSMARTData *raw,
     smart_spare = spare;
     smart_spare_threshold = threshold;
     smart_media_errors = raw->MEDIA_ERRORS[1] != 0
-        ? INT64_MAX : clamp_i64(raw->MEDIA_ERRORS[0]);
+        ? INT64_MAX : probe_clamp_i64(raw->MEDIA_ERRORS[0]);
     /* Composite health policy (not a single raw NVMe flag): OK requires no
      * critical warning, zero media errors, spare >= threshold, and used < 100%. */
     smart_status_ok = smart_critical_warning == 0 &&
@@ -526,9 +515,9 @@ static int fill_smart_state(const ProbeNVMeSMARTData *raw,
         smart_temp_c_x10 = (int64_t)(c * 10.0 + 0.5);
     }
     smart_power_cycles = raw->POWER_CYCLES[1] != 0
-        ? INT64_MAX : clamp_i64(raw->POWER_CYCLES[0]);
+        ? INT64_MAX : probe_clamp_i64(raw->POWER_CYCLES[0]);
     smart_power_on_hours = raw->POWER_ON_HOURS[1] != 0
-        ? INT64_MAX : clamp_i64(raw->POWER_ON_HOURS[0]);
+        ? INT64_MAX : probe_clamp_i64(raw->POWER_ON_HOURS[0]);
     return 1;
 }
 
@@ -646,14 +635,14 @@ static int is_whole_disk(const char *name) {
         return name[2] >= 'a' && name[2] <= 'z';
     return 0;
 }
-int64_t probe_disk_refresh(void) {
-    double now = now_seconds();
+static int disk_refresh(void) {
+    double now = probe_now_seconds();
     if (now < 0) return 0;
     if (now - last_disk_refresh < 0.4) return disk_available ? 1 : 0;
     last_disk_refresh = now;
     refresh_root_capacity(now);
     FILE *f = fopen("/proc/diskstats", "r");
-    if (!f) { disk_available = 0; disk_read = disk_write = -1; return 0; }
+    if (!f) return disk_failed();
     ProbeSample samples[PROBE_MAX_ENTS];
     int n = 0;
     char line[512];
@@ -665,45 +654,48 @@ int64_t probe_disk_refresh(void) {
             &major, &minor, name,
             &v[0],&v[1],&v[2],&v[3],&v[4],&v[5],&v[6],&v[7],&v[8],&v[9],&v[10]);
         if (got < 10 || !is_whole_disk(name) || n >= PROBE_MAX_ENTS) continue;
-        samples[n].id = hash_name(name);
+        samples[n].id = probe_hash_name(name);
         samples[n].in = v[2] * 512ULL;  /* sectors read */
         samples[n].out = v[6] * 512ULL; /* sectors written */
         n++;
     }
     fclose(f);
-    if (n == 0) { disk_available = 0; disk_read = disk_write = -1; return 0; }
+    if (n == 0) return disk_failed();
     uint64_t si = 0, so = 0;
-    counter_update(&disk_state, samples, n, now,
-                   &disk_read, &disk_write, &si, &so);
-    disk_sess_read = clamp_i64(si);
-    disk_sess_write = clamp_i64(so);
+    probe_counter_update(&disk_state, samples, n, now,
+                         &disk_read, &disk_write, &si, &so);
+    disk_sess_read = probe_clamp_i64(si);
+    disk_sess_write = probe_clamp_i64(so);
     disk_available = 1;
-    double done = now_seconds();
+    double done = probe_now_seconds();
     if (done >= now) diag_disk_ms = (int64_t)((done - now) * 1000.0);
     return 1;
 }
 #endif
 
-int64_t probe_disk_read_bps(void) { return disk_read; }
-int64_t probe_disk_write_bps(void) { return disk_write; }
-int64_t probe_disk_session_read_bytes(void) { return disk_sess_read; }
-int64_t probe_disk_session_write_bytes(void) { return disk_sess_write; }
-int64_t probe_root_total_bytes(void) { return root_total; }
-int64_t probe_root_used_bytes(void) { return root_used; }
-int64_t probe_root_available_bytes(void) { return root_avail; }
-int64_t probe_diag_disk_ms(void) { return diag_disk_ms; }
+int probe_sample_disk(ProbeDisk *out) {
+    int ok = disk_refresh();
+    out->read_bps = disk_read;
+    out->write_bps = disk_write;
+    out->sess_read = disk_sess_read;
+    out->sess_write = disk_sess_write;
+    out->root_total = root_total;
+    out->root_used = root_used;
+    out->root_avail = root_avail;
+    return ok;
+}
 
 /* SMART changes slowly and enumeration is the expensive part:
  * at most one read per 60 s, cached in between. */
-int64_t probe_smart_refresh(void) {
-    double now = now_seconds();
+static int smart_refresh(void) {
+    double now = probe_now_seconds();
     if (now < 0) return 0;
     if (now - last_smart_refresh < SMART_MIN_SECONDS)
         return smart_available ? 1 : 0;
     last_smart_refresh = now;
 #if defined(__APPLE__)
     int ok = smart_refresh_inner();
-    double done = now_seconds();
+    double done = probe_now_seconds();
     if (done >= now) diag_smart_ms = (int64_t)((done - now) * 1000.0);
     return ok ? 1 : 0;
 #else
@@ -711,31 +703,29 @@ int64_t probe_smart_refresh(void) {
     return 0; /* Linux: SMART unavailable */
 #endif
 }
-int64_t probe_smart_status_ok(void) { return smart_status_ok; }
-int64_t probe_smart_critical_warning(void) {
-    return smart_critical_warning;
-}
-int64_t probe_smart_percentage_used(void) {
-    return smart_percentage_used;
-}
-int64_t probe_smart_wear_remaining(void) { return smart_wear_remaining; }
-int64_t probe_smart_spare(void) { return smart_spare; }
-int64_t probe_smart_spare_threshold(void) {
-    return smart_spare_threshold;
-}
-int64_t probe_smart_media_errors(void) { return smart_media_errors; }
-int64_t probe_smart_written_tb_x100(void) {
-    return smart_written_tb_x100;
-}
-int64_t probe_smart_read_tb_x100(void) { return smart_read_tb_x100; }
-int64_t probe_smart_temp_c_x10(void) { return smart_temp_c_x10; }
-int64_t probe_smart_power_cycles(void) { return smart_power_cycles; }
-int64_t probe_smart_power_on_hours(void) {
-    return smart_power_on_hours;
-}
-int64_t probe_diag_smart_ms(void) { return diag_smart_ms; }
 
-const char *probe_smart_model_text(void) { return smart_model; }
+int probe_sample_smart(ProbeSmart *out) {
+    int ok = smart_refresh();
+    probe_copy_ascii(out->model, sizeof(out->model), smart_model);
+    out->status_ok = smart_status_ok;
+    out->critical_warning = smart_critical_warning;
+    out->percentage_used = smart_percentage_used;
+    out->wear_remaining = smart_wear_remaining;
+    out->spare = smart_spare;
+    out->spare_threshold = smart_spare_threshold;
+    out->media_errors = smart_media_errors;
+    out->written_tb_x100 = smart_written_tb_x100;
+    out->read_tb_x100 = smart_read_tb_x100;
+    out->temp_c_x10 = smart_temp_c_x10;
+    out->power_cycles = smart_power_cycles;
+    out->power_on_hours = smart_power_on_hours;
+    return ok;
+}
+
+void probe_disk_diag(int64_t *disk_ms, int64_t *smart_ms) {
+    if (disk_ms) *disk_ms = diag_disk_ms;
+    if (smart_ms) *smart_ms = diag_smart_ms;
+}
 
 void probe_disk_on_wake(void) {
     disk_state.has_baseline = 0;

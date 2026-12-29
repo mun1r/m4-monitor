@@ -5,12 +5,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-enum { POWER_SOURCE_MIN_SECONDS = 6, SMART_MIN_SECONDS = 60 };
+#define PROBE_MAX_CORES 64
 
-typedef struct { int64_t total, renderer, tiler; } GpuUsage; /* tenths of a percent */
-typedef struct { int64_t rpm, max; } FanReading;
-GpuUsage probe_gpu(void);
-FanReading probe_fan(void);
+enum { POWER_SOURCE_MIN_SECONDS = 6, SMART_MIN_SECONDS = 60 };
 
 typedef enum {
     PROBE_CORE_UNKNOWN = 0,
@@ -18,13 +15,8 @@ typedef enum {
     PROBE_CORE_P = 2
 } ProbeCoreKind;
 
-typedef enum {
-    PROBE_TEXT_ETH_NAME = 0,
-    PROBE_TEXT_ETH_IP = 1,
-    PROBE_TEXT_WIFI_NAME = 2,
-    PROBE_TEXT_WIFI_IP = 3,
-    PROBE_TEXT_SMART_MODEL = 4
-} ProbeTextKind;
+typedef struct { int64_t total, renderer, tiler; } GpuUsage; /* tenths of a percent */
+typedef struct { int64_t rpm, max; } FanReading;
 
 typedef struct {
     int64_t pageouts, compressions, decompressions;
@@ -35,85 +27,75 @@ typedef struct {
     char phy[16];
 } WifiRadio;
 
-VmCounters probe_vm_counters(void);
-WifiRadio probe_wifi_radio(void);
+typedef struct {
+    int64_t logical_cpus;
+    int64_t uptime_s;
+    int64_t load_1m_x100, load_5m_x100, load_15m_x100;
+    int64_t processes; /* proc_listallpids count, -1 unavailable */
+    int64_t total_x10;
+    int64_t p_count, e_count;
+    int64_t p_avg_x10, e_avg_x10;
+    int64_t core_count;
+    int64_t core_x10[PROBE_MAX_CORES];
+    uint8_t core_kind[PROBE_MAX_CORES];
+    int64_t core_slot[PROBE_MAX_CORES];
+} ProbeCpu;
+
+typedef struct {
+    int64_t total, used, app, wired, compressed, cache, free;
+    int64_t pressure_level; /* sysctl 1/2/4, -1 unavailable */
+    int64_t swap_used, swap_total; /* vm.swapusage, -1 unavailable */
+    VmCounters vm;
+} ProbeMemory;
+
+typedef struct {
+    int64_t down_bps, up_bps, sess_down, sess_up;
+    char eth_name[65], eth_ip[65];
+    int64_t eth_down_bps, eth_up_bps, eth_sess_down, eth_sess_up;
+    int64_t eth_link_bps; /* IOKit IOLinkSpeed, -1 unavailable */
+    char wifi_name[65], wifi_ip[65];
+    int64_t wifi_down_bps, wifi_up_bps, wifi_sess_down, wifi_sess_up;
+    int64_t wifi_link_bps; /* CoreWLAN transmitRate, -1 unavailable */
+    WifiRadio radio;
+} ProbeNet;
+
+typedef struct {
+    int64_t read_bps, write_bps, sess_read, sess_write;
+    int64_t root_total, root_used, root_avail;
+} ProbeDisk;
+
+typedef struct {
+    char model[65];
+    int64_t status_ok, critical_warning;
+    int64_t percentage_used, wear_remaining;
+    int64_t spare, spare_threshold, media_errors;
+    int64_t written_tb_x100, read_tb_x100;
+    int64_t temp_c_x10, power_cycles, power_on_hours;
+} ProbeSmart;
+
+typedef struct {
+    int64_t net_ms, disk_ms, smart_ms;
+    int64_t classify_count, ip_count, wake_count;
+} ProbeDiag;
+
+int64_t probe_check_wake(void);
+int64_t probe_now_ms(void);
+int64_t probe_wait_ms(int64_t ms);
+
+void probe_sample_cpu(ProbeCpu *out);
+void probe_sample_memory(ProbeMemory *out);
+int probe_sample_net(ProbeNet *out);
+int probe_sample_disk(ProbeDisk *out);
+int probe_sample_smart(ProbeSmart *out);
+GpuUsage probe_gpu(void);
+FanReading probe_fan(void);
+ProbeDiag probe_diag(void);
+
+int64_t probe_thermal_state(void); /* NSProcessInfoThermalState 0..3, -1 unavailable */
+int64_t probe_low_power_mode(void); /* 1 on, 0 off, -1 unavailable */
+
 #ifdef __APPLE__
 int64_t apple_wifi_read(const char *name, WifiRadio *radio);
 #endif
-
-int64_t probe_check_wake(void);
-int64_t probe_copy_cpu_cores(int64_t *out_x10, size_t x10_len,
-                             uint8_t *out_kind, size_t kind_len,
-                             int64_t *out_slot, size_t slot_len);
-int64_t probe_copy_text(int64_t kind, uint8_t *buf, size_t cap);
-int64_t probe_cpu_e_avg_x10(void);
-int64_t probe_cpu_e_count(void);
-int64_t probe_cpu_p_avg_x10(void);
-int64_t probe_cpu_p_count(void);
-int64_t probe_cpu_percent_x10(void);
-int64_t probe_diag_classify_count(void);
-int64_t probe_diag_disk_ms(void);
-int64_t probe_diag_ip_count(void);
-int64_t probe_diag_net_ms(void);
-int64_t probe_diag_smart_ms(void);
-int64_t probe_diag_wake_count(void);
-int64_t probe_disk_read_bps(void);
-int64_t probe_disk_refresh(void);
-int64_t probe_disk_session_read_bytes(void);
-int64_t probe_disk_session_write_bytes(void);
-int64_t probe_disk_write_bps(void);
-int64_t probe_eth_down_bps(void);
-int64_t probe_eth_link_speed_bps(void); /* IOKit IOLinkSpeed, -1 unavailable */
-int64_t probe_eth_session_down_bytes(void);
-int64_t probe_eth_session_up_bytes(void);
-int64_t probe_eth_up_bps(void);
-int64_t probe_load_15m_x100(void);
-int64_t probe_load_1m_x100(void);
-int64_t probe_load_5m_x100(void);
-int64_t probe_loadavg_refresh(void);
-int64_t probe_low_power_mode(void); /* 1 on, 0 off, -1 unavailable */
-int64_t probe_logical_cpus(void);
-int64_t probe_memory_app_bytes(void);
-int64_t probe_memory_cache_bytes(void);
-int64_t probe_memory_compressed_bytes(void);
-int64_t probe_memory_free_bytes(void);
-int64_t probe_memory_pressure_level(void); /* sysctl 1/2/4, -1 unavailable */
-int64_t probe_memory_refresh(void);
-int64_t probe_memory_used_bytes(void);
-int64_t probe_memory_wired_bytes(void);
-int64_t probe_net_down_bps(void);
-int64_t probe_net_session_down_bytes(void);
-int64_t probe_net_session_up_bytes(void);
-int64_t probe_net_up_bps(void);
-int64_t probe_network_refresh(void);
-int64_t probe_now_ms(void);
-int64_t probe_process_count(void); /* KERN_PROC_ALL entries, -1 unavailable */
-int64_t probe_root_available_bytes(void);
-int64_t probe_root_total_bytes(void);
-int64_t probe_root_used_bytes(void);
-int64_t probe_smart_critical_warning(void);
-int64_t probe_smart_media_errors(void);
-int64_t probe_smart_percentage_used(void);
-int64_t probe_smart_power_cycles(void);
-int64_t probe_smart_power_on_hours(void);
-int64_t probe_smart_read_tb_x100(void);
-int64_t probe_smart_refresh(void);
-int64_t probe_smart_spare(void);
-int64_t probe_smart_spare_threshold(void);
-int64_t probe_smart_status_ok(void);
-int64_t probe_smart_temp_c_x10(void);
-int64_t probe_smart_wear_remaining(void);
-int64_t probe_smart_written_tb_x100(void);
-int64_t probe_swap_total_bytes(void); /* vm.swapusage, -1 unavailable */
-int64_t probe_swap_used_bytes(void);
-int64_t probe_thermal_state(void); /* NSProcessInfoThermalState 0..3, -1 unavailable */
-int64_t probe_total_memory_bytes(void);
-int64_t probe_uptime_seconds(void);
-int64_t probe_wait_ms(int64_t ms);
-int64_t probe_wifi_down_bps(void);
-int64_t probe_wifi_link_speed_bps(void); /* CoreWLAN transmitRate, -1 unavailable */
-int64_t probe_wifi_session_down_bytes(void);
-int64_t probe_wifi_session_up_bytes(void);
-int64_t probe_wifi_up_bps(void);
 
 #endif /* M4_MONITOR_SAMPLER_H */

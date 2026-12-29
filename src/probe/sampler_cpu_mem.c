@@ -9,26 +9,25 @@
 #include "sampler_internal.h"
 
 #if defined(__APPLE__)
+#include <libproc.h>
+#include <limits.h>
 #include <mach/mach.h>
 #include <sys/sysctl.h>
 #else
 #include <stdio.h>
 #endif
 
-static inline double now_seconds(void) { return probe_now_seconds(); }
-static inline double continuous_seconds(void) { return probe_continuous_seconds(); }
-
 /* Online CPU count is fixed for this machine/process: cache once > 0. */
 static int64_t cached_logical_cpus = -1;
-int64_t probe_logical_cpus(void) {
+static int64_t logical_cpus(void) {
     if (cached_logical_cpus > 0) return cached_logical_cpus;
     long n = sysconf(_SC_NPROCESSORS_ONLN);
     if (n > 0) cached_logical_cpus = (int64_t)n;
     return cached_logical_cpus;
 }
 
-int64_t probe_uptime_seconds(void) {
-    double c = continuous_seconds();
+static int64_t uptime_seconds(void) {
+    double c = probe_continuous_seconds();
     return c >= 0.0 ? (int64_t)c : -1;
 }
 
@@ -41,25 +40,20 @@ static int64_t load_x100_of(double v) {
     return (int64_t)(v * 100.0 + 0.5);
 }
 
-int64_t probe_loadavg_refresh(void) {
+static void loadavg_refresh(void) {
     double avg[3] = {0.0, 0.0, 0.0};
     if (getloadavg(avg, 3) != 3) {
         load_1m_x100 = load_5m_x100 = load_15m_x100 = -1;
-        return 0;
+        return;
     }
     load_1m_x100 = load_x100_of(avg[0]);
     load_5m_x100 = load_x100_of(avg[1]);
     load_15m_x100 = load_x100_of(avg[2]);
-    return (load_1m_x100 >= 0 && load_5m_x100 >= 0 && load_15m_x100 >= 0) ? 1 : 0;
 }
-
-int64_t probe_load_1m_x100(void) { return load_1m_x100; }
-int64_t probe_load_5m_x100(void) { return load_5m_x100; }
-int64_t probe_load_15m_x100(void) { return load_15m_x100; }
 
 /* Physical RAM is fixed for the process lifetime: cache once measured > 0. */
 static int64_t cached_total_memory = -1;
-int64_t probe_total_memory_bytes(void) {
+static int64_t total_memory_bytes(void) {
     if (cached_total_memory > 0) return cached_total_memory;
 #if defined(__APPLE__)
     uint64_t memsize = 0;
@@ -83,8 +77,6 @@ int64_t probe_total_memory_bytes(void) {
 
 /* ---- CPU% total + per-core (E/P) x10, -1 = unavailable ---- */
 
-#define PROBE_MAX_CORES 64
-
 static int64_t cpu_core_count = 0;
 static int64_t cpu_core_x10[PROBE_MAX_CORES];
 static uint8_t cpu_core_kind[PROBE_MAX_CORES];
@@ -106,12 +98,6 @@ static void clear_cpu_core_pcts(void) {
  * not on every tick. -1 = not loaded yet. */
 static int basic_slots[PROBE_MAX_CORES];
 static int basic_count = -1;
-
-#ifdef kIOMainPortDefault
-#define PROBE_CPU_IO_PORT kIOMainPortDefault
-#else
-#define PROBE_CPU_IO_PORT MACH_PORT_NULL
-#endif
 
 static mach_port_t host_port(void) {
     static mach_port_t port = MACH_PORT_NULL;
@@ -178,7 +164,7 @@ static uint8_t read_cf_cluster_kind(CFTypeRef ref) {
 static double cpu_topo_last_try = -1000.0;
 static void load_apple_cpu_topology(void) {
     if (cpu_topo_loaded) return;
-    double topo_now = now_seconds();
+    double topo_now = probe_now_seconds();
     if (topo_now >= 0 && topo_now - cpu_topo_last_try < 60.0) return;
     cpu_topo_last_try = topo_now;
     memset(slot_kind_map, PROBE_CORE_UNKNOWN, sizeof(slot_kind_map));
@@ -186,7 +172,7 @@ static void load_apple_cpu_topology(void) {
     uint8_t ambiguous[PROBE_MAX_CORES] = {0};
 
     io_registry_entry_t cpus =
-        IORegistryEntryFromPath(PROBE_CPU_IO_PORT, "IODeviceTree:/cpus");
+        IORegistryEntryFromPath(PROBE_IO_MAIN_PORT, "IODeviceTree:/cpus");
     if (cpus == IO_OBJECT_NULL) return; /* retry in 60 s, not never */
     io_iterator_t iter = IO_OBJECT_NULL;
     if (IORegistryEntryGetChildIterator(cpus, "IODeviceTree", &iter) ==
@@ -221,9 +207,9 @@ static void load_apple_cpu_topology(void) {
         if (claimed[i]) { cpu_topo_loaded = 1; break; }
 }
 
-int64_t probe_cpu_percent_x10(void) {
+static int64_t cpu_percent_x10(void) {
     load_apple_cpu_topology();
-    double now = now_seconds();
+    double now = probe_now_seconds();
     if (now < 0) return -1;
     if (prev_info && prev_cpu_time >= 0) {
         double elapsed = now - prev_cpu_time;
@@ -397,8 +383,8 @@ static bool read_proc_stat(uint64_t *busy, uint64_t *total,
     return ok;
 }
 
-int64_t probe_cpu_percent_x10(void) {
-    double now = now_seconds();
+static int64_t cpu_percent_x10(void) {
+    double now = probe_now_seconds();
     if (now < 0) return -1;
     if (have_prev && prev_cpu_time >= 0) {
         double elapsed = now - prev_cpu_time;
@@ -446,27 +432,6 @@ int64_t probe_cpu_percent_x10(void) {
 }
 #endif
 
-int64_t probe_cpu_p_count(void) { return cpu_p_count; }
-int64_t probe_cpu_e_count(void) { return cpu_e_count; }
-int64_t probe_cpu_p_avg_x10(void) { return cpu_p_avg_x10; }
-int64_t probe_cpu_e_avg_x10(void) { return cpu_e_avg_x10; }
-
-int64_t probe_copy_cpu_cores(int64_t *out_x10, size_t x10_len,
-                             uint8_t *out_kind, size_t kind_len,
-                             int64_t *out_slot, size_t slot_len) {
-    int64_t n = cpu_core_count;
-    if (n < 0) n = 0;
-    if ((size_t)n > x10_len) n = (int64_t)x10_len;
-    if ((size_t)n > kind_len) n = (int64_t)kind_len;
-    if ((size_t)n > slot_len) n = (int64_t)slot_len;
-    for (int64_t i = 0; i < n; i++) {
-        out_x10[i] = cpu_core_x10[i];
-        out_kind[i] = cpu_core_kind[i];
-        out_slot[i] = cpu_core_slot[i];
-    }
-    return n;
-}
-
 /* ---- Memory breakdown, bytes, -1 = unavailable ---- */
 
 static int64_t mem_used = -1, mem_app = -1, mem_wired = -1;
@@ -474,9 +439,7 @@ static int64_t mem_compressed = -1, mem_cache = -1, mem_free = -1;
 
 static VmCounters vm = {-1, -1, -1};
 
-VmCounters probe_vm_counters(void) { return vm; }
-
-int64_t probe_memory_refresh(void) {
+static void memory_refresh(void) {
     vm = (VmCounters){-1, -1, -1};
     mem_used = mem_app = mem_wired = mem_compressed = mem_cache = mem_free = -1;
 #if defined(__APPLE__)
@@ -485,7 +448,7 @@ int64_t probe_memory_refresh(void) {
     if (cached_page_size == 0) {
         if (host_page_size(host, &cached_page_size) != KERN_SUCCESS ||
             cached_page_size == 0) {
-            return 0;
+            return;
         }
     }
     vm_size_t page_size = cached_page_size;
@@ -493,7 +456,7 @@ int64_t probe_memory_refresh(void) {
     mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
     if (host_statistics64(host, HOST_VM_INFO64, (host_info64_t)&stats,
                           &count) != KERN_SUCCESS || count < HOST_VM_INFO64_COUNT) {
-        return 0;
+        return;
     }
     vm.pageouts = probe_clamp_i64(stats.pageouts);
     vm.compressions = probe_clamp_i64(stats.compressions);
@@ -504,9 +467,9 @@ int64_t probe_memory_refresh(void) {
                              : 0;
     uint64_t used_pages = app_pages + stats.wire_count +
                           stats.compressor_page_count;
-    int64_t total = probe_total_memory_bytes();
+    int64_t total = total_memory_bytes();
     double used_bytes = (double)used_pages * (double)page_size;
-    if (total <= 0 || used_bytes > (double)total * 1.05) return 0;
+    if (total <= 0 || used_bytes > (double)total * 1.05) return;
     if (used_bytes > (double)total) used_bytes = (double)total;
     mem_used = (int64_t)used_bytes;
     mem_app = (int64_t)((double)app_pages * (double)page_size);
@@ -517,10 +480,9 @@ int64_t probe_memory_refresh(void) {
                                    stats.purgeable_count) *
                           (double)page_size);
     mem_free = (int64_t)((double)stats.free_count * (double)page_size);
-    return 1;
 #else
     FILE *f = fopen("/proc/meminfo", "r");
-    if (!f) return 0;
+    if (!f) return;
     long long total_kb = -1, avail_kb = -1, free_kb = -1;
     long long buffers_kb = 0, cached_kb = 0;
     char line[256];
@@ -533,21 +495,12 @@ int64_t probe_memory_refresh(void) {
         else if (sscanf(line, "Cached: %lld kB", &v) == 1) cached_kb = v;
     }
     fclose(f);
-    if (total_kb <= 0 || avail_kb < 0 || avail_kb > total_kb) return 0;
+    if (total_kb <= 0 || avail_kb < 0 || avail_kb > total_kb) return;
     mem_used = (int64_t)(total_kb - avail_kb) * 1024;
     mem_cache = (int64_t)(buffers_kb + cached_kb) * 1024;
     if (free_kb >= 0) mem_free = (int64_t)free_kb * 1024;
-    return 1;
 #endif
 }
-
-int64_t probe_memory_used_bytes(void) { return mem_used; }
-int64_t probe_memory_app_bytes(void) { return mem_app; }
-int64_t probe_memory_wired_bytes(void) { return mem_wired; }
-int64_t probe_memory_compressed_bytes(void) { return mem_compressed; }
-int64_t probe_memory_cache_bytes(void) { return mem_cache; }
-int64_t probe_memory_free_bytes(void) { return mem_free; }
-
 
 void probe_cpu_on_wake(void) {
     clear_cpu_core_pcts();
@@ -565,7 +518,7 @@ void probe_cpu_on_wake(void) {
 #endif
 }
 
-/* Cache swap usage and the KERN_PROC_ALL process count for two seconds. */
+/* Cache swap usage and the proc_listallpids process count for two seconds. */
 #if defined(__APPLE__)
 static int64_t swap_used_bytes = -1, swap_total_bytes = -1;
 static double last_swap_refresh = -1000.0;
@@ -585,52 +538,47 @@ static void refresh_swap(double now) {
     swap_total_bytes = (int64_t)usage.xsu_total;
     swap_used_bytes = (int64_t)usage.xsu_used;
 }
-int64_t probe_swap_used_bytes(void) {
-    refresh_swap(now_seconds());
-    return swap_used_bytes;
-}
-int64_t probe_swap_total_bytes(void) {
-    refresh_swap(now_seconds());
-    return swap_total_bytes;
-}
 
 static int64_t process_count = -1;
 static double last_process_refresh = -1000.0;
-static void *process_buf = NULL;
-static size_t process_buf_cap = 0;
-int64_t probe_process_count(void) {
-    double now = now_seconds();
+static int *pid_buf = NULL;
+static size_t pid_buf_cap = 0;
+static int64_t read_process_count(void) {
+    double now = probe_now_seconds();
     if (now >= 0 && now - last_process_refresh < 2.0) return process_count;
     last_process_refresh = now;
-    int mib[3] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL};
+    if (pid_buf_cap == 0) {
+        int est = proc_listallpids(NULL, 0);
+        if (est <= 0) { process_count = -1; return -1; }
+        size_t want = (size_t)est + 64;
+        if (want > (size_t)INT_MAX / sizeof(int)) { process_count = -1; return -1; }
+        int *buf = (int *)realloc(pid_buf, want * sizeof(int));
+        if (!buf) { process_count = -1; return -1; }
+        pid_buf = buf;
+        pid_buf_cap = want;
+    }
     for (int attempt = 0; attempt < 2; attempt++) {
-        size_t len = 0;
-        if (sysctl(mib, 3, NULL, &len, NULL, 0) != 0 || len == 0) break;
-        /* Headroom: processes spawn between sizing and fetching. */
-        size_t want = len + len / 8 + sizeof(struct kinfo_proc);
-        if (want > process_buf_cap) {
-            void *grown = realloc(process_buf, want);
-            if (!grown) break;
-            process_buf = grown;
-            process_buf_cap = want;
+        int got = proc_listallpids(pid_buf, (int)(pid_buf_cap * sizeof(int)));
+        if (got < 0) break;
+        /* Exact count only when the buffer was not filled (NULL query pads +20). */
+        if ((size_t)got < pid_buf_cap) {
+            process_count = (int64_t)got;
+            return process_count;
         }
-        len = process_buf_cap;
-        if (sysctl(mib, 3, process_buf, &len, NULL, 0) != 0) continue;
-        if (len % sizeof(struct kinfo_proc) != 0) break;
-        process_count = (int64_t)(len / sizeof(struct kinfo_proc));
-        return process_count;
+        int est = proc_listallpids(NULL, 0);
+        size_t want = est > 0 ? (size_t)est + 128 : pid_buf_cap * 2;
+        if (want < pid_buf_cap * 2) want = pid_buf_cap * 2;
+        if (want > (size_t)INT_MAX / sizeof(int)) break;
+        int *grown = (int *)realloc(pid_buf, want * sizeof(int));
+        if (!grown) break;
+        pid_buf = grown;
+        pid_buf_cap = want;
     }
     process_count = -1;
     return process_count;
 }
-#else
-int64_t probe_swap_used_bytes(void) { return -1; }
-int64_t probe_swap_total_bytes(void) { return -1; }
-int64_t probe_process_count(void) { return -1; }
-#endif
 
-#if defined(__APPLE__)
-int64_t probe_memory_pressure_level(void) {
+static int64_t memory_pressure_level(void) {
     int level = 0;
     size_t len = sizeof(level);
     if (sysctlbyname("kern.memorystatus_vm_pressure_level",
@@ -639,7 +587,53 @@ int64_t probe_memory_pressure_level(void) {
     return (level == 1 || level == 2 || level == 4) ? level : -1;
 }
 #else
+static int64_t read_process_count(void) { return -1; }
+static int64_t memory_pressure_level(void) { return -1; }
 int64_t probe_thermal_state(void) { return -1; }
 int64_t probe_low_power_mode(void) { return -1; }
-int64_t probe_memory_pressure_level(void) { return -1; }
 #endif
+
+void probe_sample_cpu(ProbeCpu *out) {
+    loadavg_refresh();
+    out->total_x10 = cpu_percent_x10();
+    out->logical_cpus = logical_cpus();
+    out->uptime_s = uptime_seconds();
+    out->load_1m_x100 = load_1m_x100;
+    out->load_5m_x100 = load_5m_x100;
+    out->load_15m_x100 = load_15m_x100;
+    out->processes = read_process_count();
+    out->p_count = cpu_p_count;
+    out->e_count = cpu_e_count;
+    out->p_avg_x10 = cpu_p_avg_x10;
+    out->e_avg_x10 = cpu_e_avg_x10;
+    int64_t n = cpu_core_count;
+    if (n < 0) n = 0;
+    if (n > PROBE_MAX_CORES) n = PROBE_MAX_CORES;
+    out->core_count = n;
+    for (int64_t i = 0; i < n; i++) {
+        out->core_x10[i] = cpu_core_x10[i];
+        out->core_kind[i] = cpu_core_kind[i];
+        out->core_slot[i] = cpu_core_slot[i];
+    }
+}
+
+void probe_sample_memory(ProbeMemory *out) {
+    memory_refresh();
+    out->total = total_memory_bytes();
+    out->used = mem_used;
+    out->app = mem_app;
+    out->wired = mem_wired;
+    out->compressed = mem_compressed;
+    out->cache = mem_cache;
+    out->free = mem_free;
+    out->pressure_level = memory_pressure_level();
+    out->vm = vm;
+#if defined(__APPLE__)
+    refresh_swap(probe_now_seconds());
+    out->swap_used = swap_used_bytes;
+    out->swap_total = swap_total_bytes;
+#else
+    out->swap_used = -1;
+    out->swap_total = -1;
+#endif
+}

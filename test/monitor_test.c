@@ -3,6 +3,7 @@
 #include "cli.h"
 #include "sampler_internal.h"
 #include "snapshot.h"
+#include "term.h"
 #include "tui.h"
 #include <assert.h>
 #include <stdio.h>
@@ -111,10 +112,9 @@ static void test_snapshot_json_escapes_and_nulls(void) {
 }
 
 static void test_core_kind_contract(void) {
-    assert(CORE_UNKNOWN == PROBE_CORE_UNKNOWN);
-    assert(CORE_E == PROBE_CORE_E);
-    assert(CORE_P == PROBE_CORE_P);
-    assert(CORE_E != CORE_P);
+    assert(PROBE_CORE_UNKNOWN != PROBE_CORE_E);
+    assert(PROBE_CORE_UNKNOWN != PROBE_CORE_P);
+    assert(PROBE_CORE_E != PROBE_CORE_P);
     assert(strcmp(core_kind_tag(PROBE_CORE_E), "E") == 0);
     assert(strcmp(core_kind_tag(PROBE_CORE_P), "P") == 0);
     assert(strcmp(core_kind_tag(PROBE_CORE_UNKNOWN), "C") == 0);
@@ -684,9 +684,11 @@ static void test_live_contracts(void) {
     assert(arg_action("--tui-no-smart") == CLI_TUI_NO_SMART);
     assert(arg_action("--tui-no-gpu") == CLI_TUI_NO_GPU);
     probe_net_invalidate();
-    assert(probe_net_down_bps() == -1 && probe_net_up_bps() == -1);
-    assert(probe_wifi_down_bps() == -1 && probe_eth_up_bps() == -1);
-    assert(probe_eth_link_speed_bps() == -1 && probe_wifi_link_speed_bps() == -1);
+    ProbeNet net;
+    probe_net_snapshot(&net);
+    assert(net.down_bps == -1 && net.up_bps == -1);
+    assert(net.wifi_down_bps == -1 && net.eth_up_bps == -1);
+    assert(net.eth_link_bps == -1 && net.wifi_link_bps == -1);
 
     TuiState s = {0};
     s.snap = snapshot_empty();
@@ -715,6 +717,71 @@ static void test_live_contracts(void) {
     assert(contains(buf, "\x1b[38;2;247;118;142m"));
 }
 
+static void test_term_dequeue_and_sample_guards(void) {
+    const unsigned char burst1[] = "\x1b[Aq";
+    size_t pos = 0;
+    assert(term_dequeue_key(burst1, &pos, sizeof(burst1) - 1) == 'q');
+    assert(term_dequeue_key(burst1, &pos, sizeof(burst1) - 1) == -1);
+
+    const unsigned char burst2[] = "\x1bOP\x1b[1;5C+";
+    pos = 0;
+    assert(term_dequeue_key(burst2, &pos, sizeof(burst2) - 1) == '+');
+    assert(term_dequeue_key(burst2, &pos, sizeof(burst2) - 1) == -1);
+
+    const unsigned char lone_esc[] = "\x1b";
+    pos = 0;
+    assert(term_dequeue_key(lone_esc, &pos, sizeof(lone_esc) - 1) == 0x1b);
+
+    Snapshot min_s = sample_live(SAMPLE_MINIMAL);
+    assert(min_s.net_down == -1 && min_s.net_up == -1);
+    assert(min_s.disk_read == -1 && min_s.disk_write == -1);
+    assert(min_s.smart_status_ok == -1);
+    assert(min_s.gpu.total == -1 && min_s.fan.rpm == -1);
+
+    /* Worst-case wide/detailed/color/diag frame with 16 cores & alerts fits in 16 KiB. */
+    TuiState s = {0};
+    s.snap = snapshot_empty();
+    s.snap.cpus = 16;
+    s.snap.p_cores = 12;
+    s.snap.e_cores = 4;
+    s.snap.core_count = 16;
+    for (size_t i = 0; i < 16; i++) {
+        s.snap.core_slots[i] = (int64_t)i;
+        s.snap.core_kinds[i] = i < 4 ? PROBE_CORE_E : PROBE_CORE_P;
+        s.snap.core_pcts[i] = 875;
+    }
+    s.snap.cpu_x10 = s.snap.cpu_p_x10 = s.snap.cpu_e_x10 = 875;
+    s.snap.total_memory = 64LL * 1024 * 1024 * 1024;
+    s.snap.mem_used = 50LL * 1024 * 1024 * 1024;
+    s.snap.memory_pressure = 4;
+    s.snap.thermal_state = 2;
+    s.snap.smart_status_ok = 0;
+    s.snap.gpu = (GpuUsage){640, 520, 310};
+    s.snap.fan = (FanReading){1800, 4900};
+    s.snap.vm = (VmCounters){123, 456, 789};
+    s.snap.radio = (WifiRadio){-55, -92, 36, "802.11ax"};
+    strcpy(s.snap.chip, "Apple M4 Max");
+    strcpy(s.snap.model, "Mac16,10");
+    strcpy(s.snap.os, "15.2");
+    strcpy(s.snap.eth_name, "en0");
+    strcpy(s.snap.eth_ip, "192.168.1.10");
+    strcpy(s.snap.wifi_name, "en1");
+    strcpy(s.snap.wifi_ip, "192.168.1.11");
+    strcpy(s.snap.smart_model, "APPLE SSD AP1024Z");
+    s.diag = true;
+    s.color = true;
+    for (int i = 0; i < 60; i++) {
+        history_push(&s.history, '#', i * 1000);
+        history_push(&s.gpu_history, '*', i * 1000);
+        history_push(&s.net_history, '+', i * 1000);
+    }
+    static char worst[32768];
+    StrBuf sb;
+    sb_init(&sb, worst, sizeof(worst));
+    render_frame(&s, 160, 42, &sb);
+    assert(sb.len > 0 && sb.len < 16384 - 1);
+}
+
 int main(void) {
     test_live_contracts();
     test_formatters();
@@ -729,6 +796,7 @@ int main(void) {
     test_system_metrics();
     test_alerts_and_ascii();
     test_frame_diff_and_height_fit();
-    printf("monitor_test: 13 passed, 0 failed\n");
+    test_term_dequeue_and_sample_guards();
+    printf("monitor_test: 14 passed, 0 failed\n");
     return 0;
 }

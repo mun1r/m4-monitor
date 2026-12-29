@@ -5,23 +5,13 @@
 #include <stdio.h>
 #include <string.h>
 
-static void copy_sampler_text(TextKind kind, char dst[65]) {
-    int64_t n = probe_copy_text((int64_t)kind, (uint8_t *)dst, 64);
-    if (n <= 0) {
-        dst[0] = '\0';
-        return;
-    }
-    if (n > 64) n = 64;
-    dst[n] = '\0';
-}
-
 static inline int64_t valid_pct_x10(int64_t x10) { return (x10 >= 0 && x10 <= 1000) ? x10 : -1; }
 static inline int64_t valid_smart_pct(int64_t p) { return (p >= 0 && p <= 100) ? p : -1; }
 static inline int64_t valid_nonneg(int64_t v) { return v >= 0 ? v : -1; }
 
 const char *core_kind_tag(uint8_t k) {
-    if (k == CORE_P) return "P";
-    if (k == CORE_E) return "E";
+    if (k == PROBE_CORE_P) return "P";
+    if (k == PROBE_CORE_E) return "E";
     return "C";
 }
 
@@ -37,7 +27,7 @@ Snapshot snapshot_empty(void) {
     s.cpu_x10 = s.cpu_p_x10 = s.cpu_e_x10 = -1;
     for (size_t i = 0; i < MAX_CORES; i++) {
         s.core_pcts[i] = -1;
-        s.core_kinds[i] = CORE_UNKNOWN;
+        s.core_kinds[i] = PROBE_CORE_UNKNOWN;
         s.core_slots[i] = (int64_t)i;
     }
     s.mem_used = s.mem_app = s.mem_wired = s.mem_compressed = s.mem_cache = s.mem_free = -1;
@@ -64,77 +54,86 @@ Snapshot snapshot_empty(void) {
 
 Snapshot sample_live(SampleMask mask) {
     probe_check_wake();
-    probe_loadavg_refresh();
-    int64_t cpu_x10 = probe_cpu_percent_x10();
 
     Snapshot s = snapshot_empty();
-    int64_t n_cores = probe_copy_cpu_cores(
-        s.core_pcts, MAX_CORES, s.core_kinds, MAX_CORES, s.core_slots, MAX_CORES);
-    if (n_cores > 0) {
-        s.core_count = n_cores > MAX_CORES ? MAX_CORES : (size_t)n_cores;
+    ProbeCpu cpu;
+    probe_sample_cpu(&cpu);
+    s.cpus = cpu.logical_cpus;
+    s.uptime = cpu.uptime_s;
+    s.load_1m_x100 = cpu.load_1m_x100;
+    s.load_5m_x100 = cpu.load_5m_x100;
+    s.load_15m_x100 = cpu.load_15m_x100;
+    s.processes = valid_nonneg(cpu.processes);
+    s.cpu_x10 = valid_pct_x10(cpu.total_x10);
+    s.p_cores = cpu.p_count;
+    s.e_cores = cpu.e_count;
+    s.cpu_p_x10 = valid_pct_x10(cpu.p_avg_x10);
+    s.cpu_e_x10 = valid_pct_x10(cpu.e_avg_x10);
+    if (cpu.core_count > 0) {
+        size_t n = cpu.core_count > MAX_CORES ? MAX_CORES : (size_t)cpu.core_count;
+        s.core_count = n;
+        for (size_t i = 0; i < n; i++) {
+            s.core_pcts[i] = cpu.core_x10[i];
+            s.core_kinds[i] = cpu.core_kind[i];
+            s.core_slots[i] = cpu.core_slot[i];
+        }
     }
 
-    probe_memory_refresh();
-    s.vm = probe_vm_counters();
+    ProbeMemory mem;
+    probe_sample_memory(&mem);
+    s.total_memory = mem.total;
+    s.mem_used = mem.used;
+    s.mem_app = mem.app;
+    s.mem_wired = mem.wired;
+    s.mem_compressed = mem.compressed;
+    s.mem_cache = mem.cache;
+    s.mem_free = mem.free;
+    s.vm = mem.vm;
+    s.memory_pressure = (mem.pressure_level == 1 || mem.pressure_level == 2 || mem.pressure_level == 4)
+        ? mem.pressure_level : -1;
+    s.swap_used = valid_nonneg(mem.swap_used);
+    s.swap_total = valid_nonneg(mem.swap_total);
+    if (s.swap_total >= 0 && s.swap_used > s.swap_total)
+        s.swap_used = s.swap_total = -1; /* inconsistent pair: honest -- */
+
 #ifdef __APPLE__
     apple_system(&s, mask);
 #endif
-    if ((mask & SAMPLE_NET) && probe_network_refresh())
-        s.radio = probe_wifi_radio();
-    if (mask & SAMPLE_DISK) probe_disk_refresh();
-    if (mask & SAMPLE_SMART) probe_smart_refresh();
 
-    s.cpus = probe_logical_cpus();
-    s.uptime = probe_uptime_seconds();
-    s.load_1m_x100 = probe_load_1m_x100();
-    s.load_5m_x100 = probe_load_5m_x100();
-    s.load_15m_x100 = probe_load_15m_x100();
-    s.total_memory = probe_total_memory_bytes();
-    s.cpu_x10 = valid_pct_x10(cpu_x10);
-    s.p_cores = probe_cpu_p_count();
-    s.e_cores = probe_cpu_e_count();
-    s.cpu_p_x10 = valid_pct_x10(probe_cpu_p_avg_x10());
-    s.cpu_e_x10 = valid_pct_x10(probe_cpu_e_avg_x10());
-    s.mem_used = probe_memory_used_bytes();
-    s.mem_app = probe_memory_app_bytes();
-    s.mem_wired = probe_memory_wired_bytes();
-    s.mem_compressed = probe_memory_compressed_bytes();
-    s.mem_cache = probe_memory_cache_bytes();
-    s.mem_free = probe_memory_free_bytes();
-    {
-        int64_t mp = probe_memory_pressure_level();
-        s.memory_pressure = (mp == 1 || mp == 2 || mp == 4) ? mp : -1;
+    if (mask & SAMPLE_NET) {
+        ProbeNet net;
+        int net_ok = probe_sample_net(&net);
+        s.net_down = valid_nonneg(net.down_bps);
+        s.net_up = valid_nonneg(net.up_bps);
+        s.net_sess_down = valid_nonneg(net.sess_down);
+        s.net_sess_up = valid_nonneg(net.sess_up);
+        memcpy(s.eth_name, net.eth_name, sizeof(s.eth_name));
+        memcpy(s.eth_ip, net.eth_ip, sizeof(s.eth_ip));
+        s.eth_down = valid_nonneg(net.eth_down_bps);
+        s.eth_up = valid_nonneg(net.eth_up_bps);
+        s.eth_sess_down = valid_nonneg(net.eth_sess_down);
+        s.eth_sess_up = valid_nonneg(net.eth_sess_up);
+        s.eth_link_bps = valid_nonneg(net.eth_link_bps);
+        memcpy(s.wifi_name, net.wifi_name, sizeof(s.wifi_name));
+        memcpy(s.wifi_ip, net.wifi_ip, sizeof(s.wifi_ip));
+        s.wifi_down = valid_nonneg(net.wifi_down_bps);
+        s.wifi_up = valid_nonneg(net.wifi_up_bps);
+        s.wifi_sess_down = valid_nonneg(net.wifi_sess_down);
+        s.wifi_sess_up = valid_nonneg(net.wifi_sess_up);
+        s.wifi_link_bps = valid_nonneg(net.wifi_link_bps);
+        if (net_ok) s.radio = net.radio;
     }
-    s.swap_used = valid_nonneg(probe_swap_used_bytes());
-    s.swap_total = valid_nonneg(probe_swap_total_bytes());
-    if (s.swap_total >= 0 && s.swap_used > s.swap_total)
-        s.swap_used = s.swap_total = -1; /* inconsistent pair: honest -- */
-    s.processes = valid_nonneg(probe_process_count());
-    s.net_down = valid_nonneg(probe_net_down_bps());
-    s.net_up = valid_nonneg(probe_net_up_bps());
-    s.net_sess_down = valid_nonneg(probe_net_session_down_bytes());
-    s.net_sess_up = valid_nonneg(probe_net_session_up_bytes());
-    copy_sampler_text(TEXT_ETH_NAME, s.eth_name);
-    copy_sampler_text(TEXT_ETH_IP, s.eth_ip);
-    s.eth_down = valid_nonneg(probe_eth_down_bps());
-    s.eth_up = valid_nonneg(probe_eth_up_bps());
-    s.eth_sess_down = valid_nonneg(probe_eth_session_down_bytes());
-    s.eth_sess_up = valid_nonneg(probe_eth_session_up_bytes());
-    s.eth_link_bps = valid_nonneg(probe_eth_link_speed_bps());
-    copy_sampler_text(TEXT_WIFI_NAME, s.wifi_name);
-    copy_sampler_text(TEXT_WIFI_IP, s.wifi_ip);
-    s.wifi_down = valid_nonneg(probe_wifi_down_bps());
-    s.wifi_up = valid_nonneg(probe_wifi_up_bps());
-    s.wifi_sess_down = valid_nonneg(probe_wifi_session_down_bytes());
-    s.wifi_sess_up = valid_nonneg(probe_wifi_session_up_bytes());
-    s.wifi_link_bps = valid_nonneg(probe_wifi_link_speed_bps());
-    s.disk_read = valid_nonneg(probe_disk_read_bps());
-    s.disk_write = valid_nonneg(probe_disk_write_bps());
-    s.disk_sess_read = valid_nonneg(probe_disk_session_read_bytes());
-    s.disk_sess_write = valid_nonneg(probe_disk_session_write_bytes());
-    s.root_total = probe_root_total_bytes();
-    s.root_used = probe_root_used_bytes();
-    s.root_avail = probe_root_available_bytes();
+    if (mask & SAMPLE_DISK) {
+        ProbeDisk disk;
+        probe_sample_disk(&disk);
+        s.disk_read = valid_nonneg(disk.read_bps);
+        s.disk_write = valid_nonneg(disk.write_bps);
+        s.disk_sess_read = valid_nonneg(disk.sess_read);
+        s.disk_sess_write = valid_nonneg(disk.sess_write);
+        s.root_total = disk.root_total;
+        s.root_used = disk.root_used;
+        s.root_avail = disk.root_avail;
+    }
     if (mask & SAMPLE_GPU) s.gpu = probe_gpu();
     if (mask & SAMPLE_THERMAL) {
         s.fan = probe_fan();
@@ -143,20 +142,24 @@ Snapshot sample_live(SampleMask mask) {
         int64_t lpm = probe_low_power_mode();
         s.low_power_mode = (lpm == 0 || lpm == 1) ? lpm : -1;
     }
-    copy_sampler_text(TEXT_SMART_MODEL, s.smart_model);
-    s.smart_status_ok = probe_smart_status_ok();
-    s.smart_critical_warning = probe_smart_critical_warning();
-    /* NVMe Percentage Used is an unsigned byte and may exceed 100. */
-    s.smart_percentage_used = valid_nonneg(probe_smart_percentage_used());
-    s.smart_wear_remaining = valid_smart_pct(probe_smart_wear_remaining());
-    s.smart_spare = valid_smart_pct(probe_smart_spare());
-    s.smart_spare_threshold = valid_smart_pct(probe_smart_spare_threshold());
-    s.smart_media_errors = probe_smart_media_errors();
-    s.smart_written_tb_x100 = probe_smart_written_tb_x100();
-    s.smart_read_tb_x100 = probe_smart_read_tb_x100();
-    s.smart_temp_c_x10 = probe_smart_temp_c_x10();
-    s.smart_power_cycles = probe_smart_power_cycles();
-    s.smart_power_on_hours = probe_smart_power_on_hours();
+    if (mask & SAMPLE_SMART) {
+        ProbeSmart smart;
+        probe_sample_smart(&smart);
+        memcpy(s.smart_model, smart.model, sizeof(s.smart_model));
+        s.smart_status_ok = smart.status_ok;
+        s.smart_critical_warning = smart.critical_warning;
+        /* NVMe Percentage Used is an unsigned byte and may exceed 100. */
+        s.smart_percentage_used = valid_nonneg(smart.percentage_used);
+        s.smart_wear_remaining = valid_smart_pct(smart.wear_remaining);
+        s.smart_spare = valid_smart_pct(smart.spare);
+        s.smart_spare_threshold = valid_smart_pct(smart.spare_threshold);
+        s.smart_media_errors = smart.media_errors;
+        s.smart_written_tb_x100 = smart.written_tb_x100;
+        s.smart_read_tb_x100 = smart.read_tb_x100;
+        s.smart_temp_c_x10 = smart.temp_c_x10;
+        s.smart_power_cycles = smart.power_cycles;
+        s.smart_power_on_hours = smart.power_on_hours;
+    }
     return s;
 }
 
@@ -197,10 +200,6 @@ static const char *format_scaled10(uint64_t scaled, const char *unit, char *buf,
     return buf;
 }
 
-static const char *format_one_dec(double v, const char *unit, char *buf, size_t cap) {
-    return format_scaled10((uint64_t)(v * 10.0 + 0.5), unit, buf, cap);
-}
-
 const char *format_bytes(int64_t n, char *buf, size_t cap) {
     static const char *const units[] = { "KiB", "MiB", "GiB", "TiB" };
     if (n < 0) return fmt_dash(buf, cap);
@@ -218,7 +217,7 @@ const char *format_bytes(int64_t n, char *buf, size_t cap) {
         v /= 1024.0;
         u++;
     }
-    return format_one_dec(v, units[u], buf, cap);
+    return format_scaled10((uint64_t)(v * 10.0 + 0.5), units[u], buf, cap);
 }
 
 const char *format_rate(int64_t bps, char *buf, size_t cap) {
@@ -595,8 +594,8 @@ void snapshot_json(const Snapshot *s, StrBuf *out) {
     sb_puts(out, ",\"cpu_cores\":[");
     for (size_t i = 0; i < s->core_count; i++) {
         if (i > 0) sb_putc(out, ',');
-        const char *ks = s->core_kinds[i] == CORE_P ? "\"P\""
-                       : (s->core_kinds[i] == CORE_E ? "\"E\"" : "null");
+        const char *ks = s->core_kinds[i] == PROBE_CORE_P ? "\"P\""
+                       : (s->core_kinds[i] == PROBE_CORE_E ? "\"E\"" : "null");
         sb_printf(out, "{\"id\":%" PRId64 ",\"kind\":%s,\"percent\":", s->core_slots[i], ks);
         sb_json_x10(out, s->core_pcts[i]);
         sb_putc(out, '}');
