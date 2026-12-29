@@ -684,9 +684,11 @@ static void test_live_contracts(void) {
     assert(arg_action("--tui-no-smart") == CLI_TUI_NO_SMART);
     assert(arg_action("--tui-no-gpu") == CLI_TUI_NO_GPU);
     probe_net_invalidate();
-    assert(probe_net_down_bps() == -1 && probe_net_up_bps() == -1);
-    assert(probe_wifi_down_bps() == -1 && probe_eth_up_bps() == -1);
-    assert(probe_eth_link_speed_bps() == -1 && probe_wifi_link_speed_bps() == -1);
+    ProbeNet net;
+    probe_net_snapshot(&net);
+    assert(net.down_bps == -1 && net.up_bps == -1);
+    assert(net.wifi_down_bps == -1 && net.eth_up_bps == -1);
+    assert(net.eth_link_bps == -1 && net.wifi_link_bps == -1);
 
     TuiState s = {0};
     s.snap = snapshot_empty();

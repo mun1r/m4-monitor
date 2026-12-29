@@ -1377,12 +1377,13 @@ void render_frame(TuiState *s, int64_t width, int64_t height, StrBuf *frame) {
 static void refresh_tui_state(TuiState *s) {
     s->snap = sample_live(s->mode);
     if (s->diag) {
-        s->smart_ms = probe_diag_smart_ms();
-        s->net_ms = probe_diag_net_ms();
-        s->disk_ms = probe_diag_disk_ms();
-        s->classify_count = probe_diag_classify_count();
-        s->ip_count = probe_diag_ip_count();
-        s->wake_count = probe_diag_wake_count();
+        ProbeDiag d = probe_diag();
+        s->smart_ms = d.smart_ms;
+        s->net_ms = d.net_ms;
+        s->disk_ms = d.disk_ms;
+        s->classify_count = d.classify_count;
+        s->ip_count = d.ip_count;
+        s->wake_count = d.wake_count;
     }
     int64_t now = probe_now_ms();
     history_push(&s->history, spark_char(s->snap.cpu_x10), now);

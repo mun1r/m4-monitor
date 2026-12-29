@@ -28,7 +28,7 @@ static char smart_model[64] = "";
 static double last_smart_refresh = -1000.0;
 static int64_t diag_smart_ms = -1;
 
-static int64_t disk_failed(void) {
+static int disk_failed(void) {
     disk_available = 0;
     disk_read = disk_write = -1;
     disk_state.has_baseline = 0;
@@ -129,7 +129,7 @@ static int cached_is_virtual(io_registry_entry_t entry, uint64_t id) {
     virt_cache_count++;
     return v;
 }
-int64_t probe_disk_refresh(void) {
+static int disk_refresh(void) {
     double now = probe_now_seconds();
     if (now < 0) return 0;
     if (now - last_disk_refresh < 0.4) return disk_available ? 1 : 0;
@@ -635,7 +635,7 @@ static int is_whole_disk(const char *name) {
         return name[2] >= 'a' && name[2] <= 'z';
     return 0;
 }
-int64_t probe_disk_refresh(void) {
+static int disk_refresh(void) {
     double now = probe_now_seconds();
     if (now < 0) return 0;
     if (now - last_disk_refresh < 0.4) return disk_available ? 1 : 0;
@@ -673,18 +673,21 @@ int64_t probe_disk_refresh(void) {
 }
 #endif
 
-int64_t probe_disk_read_bps(void) { return disk_read; }
-int64_t probe_disk_write_bps(void) { return disk_write; }
-int64_t probe_disk_session_read_bytes(void) { return disk_sess_read; }
-int64_t probe_disk_session_write_bytes(void) { return disk_sess_write; }
-int64_t probe_root_total_bytes(void) { return root_total; }
-int64_t probe_root_used_bytes(void) { return root_used; }
-int64_t probe_root_available_bytes(void) { return root_avail; }
-int64_t probe_diag_disk_ms(void) { return diag_disk_ms; }
+int probe_sample_disk(ProbeDisk *out) {
+    int ok = disk_refresh();
+    out->read_bps = disk_read;
+    out->write_bps = disk_write;
+    out->sess_read = disk_sess_read;
+    out->sess_write = disk_sess_write;
+    out->root_total = root_total;
+    out->root_used = root_used;
+    out->root_avail = root_avail;
+    return ok;
+}
 
 /* SMART changes slowly and enumeration is the expensive part:
  * at most one read per 60 s, cached in between. */
-int64_t probe_smart_refresh(void) {
+static int smart_refresh(void) {
     double now = probe_now_seconds();
     if (now < 0) return 0;
     if (now - last_smart_refresh < SMART_MIN_SECONDS)
@@ -700,31 +703,29 @@ int64_t probe_smart_refresh(void) {
     return 0; /* Linux: SMART unavailable */
 #endif
 }
-int64_t probe_smart_status_ok(void) { return smart_status_ok; }
-int64_t probe_smart_critical_warning(void) {
-    return smart_critical_warning;
-}
-int64_t probe_smart_percentage_used(void) {
-    return smart_percentage_used;
-}
-int64_t probe_smart_wear_remaining(void) { return smart_wear_remaining; }
-int64_t probe_smart_spare(void) { return smart_spare; }
-int64_t probe_smart_spare_threshold(void) {
-    return smart_spare_threshold;
-}
-int64_t probe_smart_media_errors(void) { return smart_media_errors; }
-int64_t probe_smart_written_tb_x100(void) {
-    return smart_written_tb_x100;
-}
-int64_t probe_smart_read_tb_x100(void) { return smart_read_tb_x100; }
-int64_t probe_smart_temp_c_x10(void) { return smart_temp_c_x10; }
-int64_t probe_smart_power_cycles(void) { return smart_power_cycles; }
-int64_t probe_smart_power_on_hours(void) {
-    return smart_power_on_hours;
-}
-int64_t probe_diag_smart_ms(void) { return diag_smart_ms; }
 
-const char *probe_smart_model_text(void) { return smart_model; }
+int probe_sample_smart(ProbeSmart *out) {
+    int ok = smart_refresh();
+    probe_copy_ascii(out->model, sizeof(out->model), smart_model);
+    out->status_ok = smart_status_ok;
+    out->critical_warning = smart_critical_warning;
+    out->percentage_used = smart_percentage_used;
+    out->wear_remaining = smart_wear_remaining;
+    out->spare = smart_spare;
+    out->spare_threshold = smart_spare_threshold;
+    out->media_errors = smart_media_errors;
+    out->written_tb_x100 = smart_written_tb_x100;
+    out->read_tb_x100 = smart_read_tb_x100;
+    out->temp_c_x10 = smart_temp_c_x10;
+    out->power_cycles = smart_power_cycles;
+    out->power_on_hours = smart_power_on_hours;
+    return ok;
+}
+
+void probe_disk_diag(int64_t *disk_ms, int64_t *smart_ms) {
+    if (disk_ms) *disk_ms = diag_disk_ms;
+    if (smart_ms) *smart_ms = diag_smart_ms;
+}
 
 void probe_disk_on_wake(void) {
     disk_state.has_baseline = 0;

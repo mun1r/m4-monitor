@@ -5,12 +5,14 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "sampler.h"
 
 double probe_now_seconds(void);
 double probe_continuous_seconds(void);
 int64_t probe_clamp_i64(uint64_t v);
 int probe_sleep_gap_detected(double prev_awake, double cur_awake,
                              double prev_cont, double cur_cont);
+void probe_copy_ascii(char *dst, size_t cap, const char *src);
 
 /* Per-domain wake hooks invoked by probe_check_wake(). */
 void probe_gpu_on_wake(void);
@@ -20,9 +22,10 @@ void probe_net_invalidate(void);
 void probe_net_on_wake(void);
 void probe_disk_on_wake(void);
 
-/* Domain text accessors for probe_copy_text(). */
-const char *probe_net_text(int64_t kind);
-const char *probe_smart_model_text(void);
+/* Internal domain snapshot/diag accessors. */
+void probe_net_snapshot(ProbeNet *out);
+void probe_net_diag(int64_t *net_ms, int64_t *classify_count, int64_t *ip_count);
+void probe_disk_diag(int64_t *disk_ms, int64_t *smart_ms);
 
 #if defined(__APPLE__)
 #include <CoreFoundation/CoreFoundation.h>

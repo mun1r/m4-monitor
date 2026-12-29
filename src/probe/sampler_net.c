@@ -20,8 +20,6 @@ static int64_t eth_down = -1, eth_up = -1, eth_sess_down = -1, eth_sess_up = -1;
 static int64_t wifi_down = -1, wifi_up = -1, wifi_sess_down = -1, wifi_sess_up = -1;
 static WifiRadio wifi_radio;
 
-WifiRadio probe_wifi_radio(void) { return wifi_radio; }
-
 static int64_t eth_link_bps = -1, wifi_link_bps = -1;
 static void refresh_link_speeds(double now); /* defined per platform below */
 static int network_failed(void) {
@@ -388,7 +386,7 @@ static void refresh_link_speeds(double now) {
 static uint8_t *net_buf = NULL;
 static size_t net_buf_cap = 0;
 
-int64_t probe_network_refresh(void) {
+static int network_refresh(void) {
     double now = probe_now_seconds();
     if (now < 0) return network_failed();
     if (now - last_net_refresh < 0.4) return net_available ? 1 : 0;
@@ -485,7 +483,7 @@ static void refresh_link_speeds(double now) {
     wifi_radio = (WifiRadio){0};
     eth_link_bps = wifi_link_bps = -1;
 }
-int64_t probe_network_refresh(void) {
+static int network_refresh(void) {
     double now = probe_now_seconds();
     if (now < 0) return network_failed();
     if (now - last_net_refresh < 0.4) return net_available ? 1 : 0;
@@ -539,32 +537,39 @@ int64_t probe_network_refresh(void) {
 }
 #endif
 
-int64_t probe_net_down_bps(void) { return net_down; }
-int64_t probe_net_up_bps(void) { return net_up; }
-int64_t probe_net_session_down_bytes(void) { return net_sess_down; }
-int64_t probe_net_session_up_bytes(void) { return net_sess_up; }
-int64_t probe_eth_down_bps(void) { return eth_down; }
-int64_t probe_eth_link_speed_bps(void) { return eth_link_bps; }
-int64_t probe_wifi_link_speed_bps(void) { return wifi_link_bps; }
-int64_t probe_eth_up_bps(void) { return eth_up; }
-int64_t probe_eth_session_down_bytes(void) { return eth_sess_down; }
-int64_t probe_eth_session_up_bytes(void) { return eth_sess_up; }
-int64_t probe_wifi_down_bps(void) { return wifi_down; }
-int64_t probe_wifi_up_bps(void) { return wifi_up; }
-int64_t probe_wifi_session_down_bytes(void) { return wifi_sess_down; }
-int64_t probe_wifi_session_up_bytes(void) { return wifi_sess_up; }
-int64_t probe_diag_net_ms(void) { return diag_net_ms; }
-int64_t probe_diag_classify_count(void) { return diag_classify_count; }
-int64_t probe_diag_ip_count(void) { return diag_ip_count; }
+void probe_net_snapshot(ProbeNet *out) {
+    memset(out, 0, sizeof(*out));
+    out->down_bps = net_down;
+    out->up_bps = net_up;
+    out->sess_down = net_sess_down;
+    out->sess_up = net_sess_up;
+    probe_copy_ascii(out->eth_name, sizeof(out->eth_name), eth_name);
+    probe_copy_ascii(out->eth_ip, sizeof(out->eth_ip), eth_ip);
+    out->eth_down_bps = eth_down;
+    out->eth_up_bps = eth_up;
+    out->eth_sess_down = eth_sess_down;
+    out->eth_sess_up = eth_sess_up;
+    out->eth_link_bps = eth_link_bps;
+    probe_copy_ascii(out->wifi_name, sizeof(out->wifi_name), wifi_name);
+    probe_copy_ascii(out->wifi_ip, sizeof(out->wifi_ip), wifi_ip);
+    out->wifi_down_bps = wifi_down;
+    out->wifi_up_bps = wifi_up;
+    out->wifi_sess_down = wifi_sess_down;
+    out->wifi_sess_up = wifi_sess_up;
+    out->wifi_link_bps = wifi_link_bps;
+    out->radio = wifi_radio;
+}
 
-const char *probe_net_text(int64_t kind) {
-    switch (kind) {
-        case PROBE_TEXT_ETH_NAME:  return eth_name;
-        case PROBE_TEXT_ETH_IP:    return eth_ip;
-        case PROBE_TEXT_WIFI_NAME: return wifi_name;
-        case PROBE_TEXT_WIFI_IP:   return wifi_ip;
-        default: return "";
-    }
+int probe_sample_net(ProbeNet *out) {
+    int ok = network_refresh();
+    probe_net_snapshot(out);
+    return ok;
+}
+
+void probe_net_diag(int64_t *net_ms, int64_t *classify_count, int64_t *ip_count) {
+    if (net_ms) *net_ms = diag_net_ms;
+    if (classify_count) *classify_count = diag_classify_count;
+    if (ip_count) *ip_count = diag_ip_count;
 }
 
 void probe_net_invalidate(void) {

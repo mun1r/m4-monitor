@@ -8,7 +8,7 @@
 #include "sampler.h"
 #include "strbuf.h"
 
-#define MAX_CORES 64
+#define MAX_CORES PROBE_MAX_CORES
 
 typedef uint32_t SampleMask;
 enum {
