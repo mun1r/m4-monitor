@@ -9,14 +9,13 @@
 #include "sampler_internal.h"
 
 #if defined(__APPLE__)
+#include <libproc.h>
+#include <limits.h>
 #include <mach/mach.h>
 #include <sys/sysctl.h>
 #else
 #include <stdio.h>
 #endif
-
-static inline double now_seconds(void) { return probe_now_seconds(); }
-static inline double continuous_seconds(void) { return probe_continuous_seconds(); }
 
 /* Online CPU count is fixed for this machine/process: cache once > 0. */
 static int64_t cached_logical_cpus = -1;
@@ -28,7 +27,7 @@ int64_t probe_logical_cpus(void) {
 }
 
 int64_t probe_uptime_seconds(void) {
-    double c = continuous_seconds();
+    double c = probe_continuous_seconds();
     return c >= 0.0 ? (int64_t)c : -1;
 }
 
@@ -107,12 +106,6 @@ static void clear_cpu_core_pcts(void) {
 static int basic_slots[PROBE_MAX_CORES];
 static int basic_count = -1;
 
-#ifdef kIOMainPortDefault
-#define PROBE_CPU_IO_PORT kIOMainPortDefault
-#else
-#define PROBE_CPU_IO_PORT MACH_PORT_NULL
-#endif
-
 static mach_port_t host_port(void) {
     static mach_port_t port = MACH_PORT_NULL;
     if (port == MACH_PORT_NULL) port = mach_host_self();
@@ -178,7 +171,7 @@ static uint8_t read_cf_cluster_kind(CFTypeRef ref) {
 static double cpu_topo_last_try = -1000.0;
 static void load_apple_cpu_topology(void) {
     if (cpu_topo_loaded) return;
-    double topo_now = now_seconds();
+    double topo_now = probe_now_seconds();
     if (topo_now >= 0 && topo_now - cpu_topo_last_try < 60.0) return;
     cpu_topo_last_try = topo_now;
     memset(slot_kind_map, PROBE_CORE_UNKNOWN, sizeof(slot_kind_map));
@@ -186,7 +179,7 @@ static void load_apple_cpu_topology(void) {
     uint8_t ambiguous[PROBE_MAX_CORES] = {0};
 
     io_registry_entry_t cpus =
-        IORegistryEntryFromPath(PROBE_CPU_IO_PORT, "IODeviceTree:/cpus");
+        IORegistryEntryFromPath(PROBE_IO_MAIN_PORT, "IODeviceTree:/cpus");
     if (cpus == IO_OBJECT_NULL) return; /* retry in 60 s, not never */
     io_iterator_t iter = IO_OBJECT_NULL;
     if (IORegistryEntryGetChildIterator(cpus, "IODeviceTree", &iter) ==
@@ -223,7 +216,7 @@ static void load_apple_cpu_topology(void) {
 
 int64_t probe_cpu_percent_x10(void) {
     load_apple_cpu_topology();
-    double now = now_seconds();
+    double now = probe_now_seconds();
     if (now < 0) return -1;
     if (prev_info && prev_cpu_time >= 0) {
         double elapsed = now - prev_cpu_time;
@@ -398,7 +391,7 @@ static bool read_proc_stat(uint64_t *busy, uint64_t *total,
 }
 
 int64_t probe_cpu_percent_x10(void) {
-    double now = now_seconds();
+    double now = probe_now_seconds();
     if (now < 0) return -1;
     if (have_prev && prev_cpu_time >= 0) {
         double elapsed = now - prev_cpu_time;
@@ -565,7 +558,7 @@ void probe_cpu_on_wake(void) {
 #endif
 }
 
-/* Cache swap usage and the KERN_PROC_ALL process count for two seconds. */
+/* Cache swap usage and the proc_listallpids process count for two seconds. */
 #if defined(__APPLE__)
 static int64_t swap_used_bytes = -1, swap_total_bytes = -1;
 static double last_swap_refresh = -1000.0;
@@ -586,39 +579,48 @@ static void refresh_swap(double now) {
     swap_used_bytes = (int64_t)usage.xsu_used;
 }
 int64_t probe_swap_used_bytes(void) {
-    refresh_swap(now_seconds());
+    refresh_swap(probe_now_seconds());
     return swap_used_bytes;
 }
 int64_t probe_swap_total_bytes(void) {
-    refresh_swap(now_seconds());
+    refresh_swap(probe_now_seconds());
     return swap_total_bytes;
 }
 
 static int64_t process_count = -1;
 static double last_process_refresh = -1000.0;
-static void *process_buf = NULL;
-static size_t process_buf_cap = 0;
+static int *pid_buf = NULL;
+static size_t pid_buf_cap = 0;
 int64_t probe_process_count(void) {
-    double now = now_seconds();
+    double now = probe_now_seconds();
     if (now >= 0 && now - last_process_refresh < 2.0) return process_count;
     last_process_refresh = now;
-    int mib[3] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL};
+    if (pid_buf_cap == 0) {
+        int est = proc_listallpids(NULL, 0);
+        if (est <= 0) { process_count = -1; return -1; }
+        size_t want = (size_t)est + 64;
+        if (want > (size_t)INT_MAX / sizeof(int)) { process_count = -1; return -1; }
+        int *buf = (int *)realloc(pid_buf, want * sizeof(int));
+        if (!buf) { process_count = -1; return -1; }
+        pid_buf = buf;
+        pid_buf_cap = want;
+    }
     for (int attempt = 0; attempt < 2; attempt++) {
-        size_t len = 0;
-        if (sysctl(mib, 3, NULL, &len, NULL, 0) != 0 || len == 0) break;
-        /* Headroom: processes spawn between sizing and fetching. */
-        size_t want = len + len / 8 + sizeof(struct kinfo_proc);
-        if (want > process_buf_cap) {
-            void *grown = realloc(process_buf, want);
-            if (!grown) break;
-            process_buf = grown;
-            process_buf_cap = want;
+        int got = proc_listallpids(pid_buf, (int)(pid_buf_cap * sizeof(int)));
+        if (got < 0) break;
+        /* Exact count only when the buffer was not filled (NULL query pads +20). */
+        if ((size_t)got < pid_buf_cap) {
+            process_count = (int64_t)got;
+            return process_count;
         }
-        len = process_buf_cap;
-        if (sysctl(mib, 3, process_buf, &len, NULL, 0) != 0) continue;
-        if (len % sizeof(struct kinfo_proc) != 0) break;
-        process_count = (int64_t)(len / sizeof(struct kinfo_proc));
-        return process_count;
+        int est = proc_listallpids(NULL, 0);
+        size_t want = est > 0 ? (size_t)est + 128 : pid_buf_cap * 2;
+        if (want < pid_buf_cap * 2) want = pid_buf_cap * 2;
+        if (want > (size_t)INT_MAX / sizeof(int)) break;
+        int *grown = (int *)realloc(pid_buf, want * sizeof(int));
+        if (!grown) break;
+        pid_buf = grown;
+        pid_buf_cap = want;
     }
     process_count = -1;
     return process_count;

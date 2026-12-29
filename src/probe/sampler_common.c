@@ -79,7 +79,7 @@ static void handle_wake(void) {
     probe_gpu_on_wake();
     probe_fan_on_wake();
     probe_cpu_on_wake();
-    probe_net_invalidate();
+    probe_net_on_wake();
     probe_disk_on_wake();
 }
 

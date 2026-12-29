@@ -104,21 +104,24 @@ int64_t term_interrupted(void) {
     return sigstop_flag ? 1 : 0;
 }
 
-static int64_t dequeue_key(const unsigned char *queue, size_t *pos, size_t len) {
-    unsigned char ch = queue[(*pos)++];
-    if (ch == 0x1b && *pos < len) {
-        unsigned char next = queue[(*pos)++];
-        if (next == '[') {
-            while (*pos < len) {
-                unsigned char b = queue[(*pos)++];
-                if (b >= 0x40 && b <= 0x7e) break;
+int64_t term_dequeue_key(const unsigned char *queue, size_t *pos, size_t len) {
+    while (*pos < len) {
+        unsigned char ch = queue[(*pos)++];
+        if (ch == 0x1b && *pos < len) {
+            unsigned char next = queue[(*pos)++];
+            if (next == '[') {
+                while (*pos < len) {
+                    unsigned char b = queue[(*pos)++];
+                    if (b >= 0x40 && b <= 0x7e) break;
+                }
+            } else if (next == 'O') {
+                if (*pos < len) (*pos)++;
             }
-        } else if (next == 'O') {
-            if (*pos < len) (*pos)++;
+            continue;
         }
-        return -1;
+        return (int64_t)ch;
     }
-    return (int64_t)ch;
+    return -1;
 }
 
 int64_t term_poll_key(int64_t timeout_ms) {
@@ -126,7 +129,10 @@ int64_t term_poll_key(int64_t timeout_ms) {
      * instead of a poll+read syscall pair per byte. */
     static unsigned char queue[64];
     static size_t queue_pos = 0, queue_len = 0;
-    if (queue_pos < queue_len) return dequeue_key(queue, &queue_pos, queue_len);
+    if (queue_pos < queue_len) {
+        int64_t k = term_dequeue_key(queue, &queue_pos, queue_len);
+        if (k >= 0) return k;
+    }
     struct pollfd pfd;
     pfd.fd = STDIN_FILENO;
     pfd.events = POLLIN;
@@ -141,7 +147,7 @@ int64_t term_poll_key(int64_t timeout_ms) {
         if (n > 0) {
             queue_len = (size_t)n;
             queue_pos = 0;
-            return dequeue_key(queue, &queue_pos, queue_len);
+            return term_dequeue_key(queue, &queue_pos, queue_len);
         }
         if (n == 0) return -2;
     }

@@ -9,10 +9,6 @@
 #include "strbuf.h"
 
 #define MAX_CORES 64
-#define CORE_UNKNOWN PROBE_CORE_UNKNOWN
-#define CORE_E PROBE_CORE_E
-#define CORE_P PROBE_CORE_P
-_Static_assert(CORE_E == PROBE_CORE_E && CORE_P == PROBE_CORE_P, "core kind mismatch");
 
 typedef uint32_t SampleMask;
 enum {
@@ -24,13 +20,6 @@ enum {
     SAMPLE_SMART   = 1u << 4,
     SAMPLE_ALL     = SAMPLE_NET | SAMPLE_DISK | SAMPLE_THERMAL | SAMPLE_GPU | SAMPLE_SMART
 };
-
-typedef ProbeTextKind TextKind;
-#define TEXT_ETH_NAME    PROBE_TEXT_ETH_NAME
-#define TEXT_ETH_IP      PROBE_TEXT_ETH_IP
-#define TEXT_WIFI_NAME   PROBE_TEXT_WIFI_NAME
-#define TEXT_WIFI_IP     PROBE_TEXT_WIFI_IP
-#define TEXT_SMART_MODEL PROBE_TEXT_SMART_MODEL
 
 typedef struct {
     const char *inventory_json; /* Borrowed JSON from apple_inventory, one-shot only. */
@@ -62,7 +51,7 @@ typedef struct {
     int64_t memory_pressure; /* kern.memorystatus_vm_pressure_level: 1/2/4, -1 n/a */
     int64_t swap_used; /* vm.swapusage xsu_used, -1 n/a */
     int64_t swap_total; /* vm.swapusage xsu_total, -1 n/a */
-    int64_t processes; /* KERN_PROC_ALL count, -1 n/a */
+    int64_t processes; /* proc_listallpids count, -1 n/a */
     int64_t net_down;
     int64_t net_up;
     int64_t net_sess_down;

@@ -2,6 +2,7 @@
 #ifndef M4_MONITOR_TERM_H
 #define M4_MONITOR_TERM_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 int64_t term_is_tty(void);
@@ -10,6 +11,7 @@ void term_leave_raw(void);
 void term_get_size(int64_t *cols, int64_t *rows);
 int64_t term_resized(void);
 int64_t term_interrupted(void);
+int64_t term_dequeue_key(const unsigned char *queue, size_t *pos, size_t len);
 int64_t term_poll_key(int64_t timeout_ms);
 void term_write_all(const char *data, int64_t len);
 

@@ -11,19 +11,6 @@
 #include <sys/sysctl.h>
 #endif
 
-static inline double now_seconds(void) { return probe_now_seconds(); }
-static inline int64_t clamp_i64(uint64_t v) { return probe_clamp_i64(v); }
-static inline uint64_t hash_name(const char *name) { return probe_hash_name(name); }
-static inline int counter_update(ProbeCounterState *st, const ProbeSample *samples,
-                                 int n, double now,
-                                 int64_t *rate_in, int64_t *rate_out,
-                                 uint64_t *sess_in, uint64_t *sess_out) {
-    return probe_counter_update(st, samples, n, now, rate_in, rate_out, sess_in, sess_out);
-}
-static inline ProbeEnt *find_ent(ProbeCounterState *st, uint64_t id) {
-    return probe_counter_find(st, id);
-}
-
 /* Published network state. kind: 0=eth name 1=eth ip 2=wifi name 3=wifi ip */
 static ProbeCounterState net_state;
 static int net_available = 0;
@@ -132,10 +119,10 @@ static void publish_network(NetIface *ifaces, int n, double now) {
         samples[i].out = ifaces[i].out;
     }
     uint64_t si = 0, so = 0;
-    counter_update(&net_state, samples, n, now,
-                   &net_down, &net_up, &si, &so);
-    net_sess_down = clamp_i64(si);
-    net_sess_up = clamp_i64(so);
+    probe_counter_update(&net_state, samples, n, now,
+                         &net_down, &net_up, &si, &so);
+    net_sess_down = probe_clamp_i64(si);
+    net_sess_up = probe_clamp_i64(so);
     net_available = n > 0;
     /* Pick eth/wifi deterministically: the default-route primary
      * interface wins for its kind; otherwise the lowest BSD name
@@ -168,27 +155,27 @@ static void publish_network(NetIface *ifaces, int n, double now) {
     eth_name[0] = wifi_name[0] = '\0';
     if (eth_idx >= 0) {
         strncpy(eth_name, ifaces[eth_idx].name, sizeof(eth_name) - 1);
-        ProbeEnt *e = find_ent(&net_state, ifaces[eth_idx].id);
+        ProbeEnt *e = probe_counter_find(&net_state, ifaces[eth_idx].id);
         if (e) {
             eth_down = e->rate_in; eth_up = e->rate_out;
             if (e->prev_in >= e->base_in)
-                eth_sess_down = clamp_i64(probe_sat_add(e->fin_in,
+                eth_sess_down = probe_clamp_i64(probe_sat_add(e->fin_in,
                     e->prev_in - e->base_in));
             if (e->prev_out >= e->base_out)
-                eth_sess_up = clamp_i64(probe_sat_add(e->fin_out,
+                eth_sess_up = probe_clamp_i64(probe_sat_add(e->fin_out,
                     e->prev_out - e->base_out));
         }
     }
     if (wifi_idx >= 0) {
         strncpy(wifi_name, ifaces[wifi_idx].name, sizeof(wifi_name) - 1);
-        ProbeEnt *e = find_ent(&net_state, ifaces[wifi_idx].id);
+        ProbeEnt *e = probe_counter_find(&net_state, ifaces[wifi_idx].id);
         if (e) {
             wifi_down = e->rate_in; wifi_up = e->rate_out;
             if (e->prev_in >= e->base_in)
-                wifi_sess_down = clamp_i64(probe_sat_add(e->fin_in,
+                wifi_sess_down = probe_clamp_i64(probe_sat_add(e->fin_in,
                     e->prev_in - e->base_in));
             if (e->prev_out >= e->base_out)
-                wifi_sess_up = clamp_i64(probe_sat_add(e->fin_out,
+                wifi_sess_up = probe_clamp_i64(probe_sat_add(e->fin_out,
                     e->prev_out - e->base_out));
         }
     }
@@ -339,7 +326,7 @@ static int64_t ethernet_link_speed_bps(const char *bsd_name) {
     CFMutableDictionaryRef matching = IOServiceMatching("IOEthernetInterface");
     if (!matching) return -1;
     io_iterator_t iter = 0;
-    if (IOServiceGetMatchingServices(MACH_PORT_NULL, matching, &iter) !=
+    if (IOServiceGetMatchingServices(PROBE_IO_MAIN_PORT, matching, &iter) !=
             KERN_SUCCESS || !iter)
         return -1;
     int64_t result = -1;
@@ -402,7 +389,7 @@ static uint8_t *net_buf = NULL;
 static size_t net_buf_cap = 0;
 
 int64_t probe_network_refresh(void) {
-    double now = now_seconds();
+    double now = probe_now_seconds();
     if (now < 0) return network_failed();
     if (now - last_net_refresh < 0.4) return net_available ? 1 : 0;
     last_net_refresh = now;
@@ -461,7 +448,7 @@ int64_t probe_network_refresh(void) {
                         NetIface *f = &ifaces[n++];
                         strncpy(f->name, name, sizeof(f->name) - 1);
                         f->name[sizeof(f->name) - 1] = '\0';
-                        f->id = hash_name(name) ^ ((uint64_t)m.ifm_index << 48);
+                        f->id = probe_hash_name(name) ^ ((uint64_t)m.ifm_index << 48);
                         f->in = m.ifm_data.ifi_ibytes;
                         f->out = m.ifm_data.ifi_obytes;
                         f->type = classify_lookup(name, now);
@@ -488,7 +475,7 @@ int64_t probe_network_refresh(void) {
         }
     }
     publish_network(ifaces, n, now);
-    double done = now_seconds();
+    double done = probe_now_seconds();
     if (done >= now) diag_net_ms = (int64_t)((done - now) * 1000.0);
     return net_available ? 1 : 0;
 }
@@ -499,7 +486,7 @@ static void refresh_link_speeds(double now) {
     eth_link_bps = wifi_link_bps = -1;
 }
 int64_t probe_network_refresh(void) {
-    double now = now_seconds();
+    double now = probe_now_seconds();
     if (now < 0) return network_failed();
     if (now - last_net_refresh < 0.4) return net_available ? 1 : 0;
     last_net_refresh = now;
@@ -534,7 +521,7 @@ int64_t probe_network_refresh(void) {
         NetIface *fc = &ifaces[n++];
         strncpy(fc->name, name, sizeof(fc->name) - 1);
         fc->name[sizeof(fc->name) - 1] = '\0';
-        fc->id = hash_name(name);
+        fc->id = probe_hash_name(name);
         fc->in = v[0];
         fc->out = v[8];
         char path[128];
@@ -546,7 +533,7 @@ int64_t probe_network_refresh(void) {
     fclose(f);
     if (failed) return network_failed();
     publish_network(ifaces, n, now);
-    double done = now_seconds();
+    double done = probe_now_seconds();
     if (done >= now) diag_net_ms = (int64_t)((done - now) * 1000.0);
     return net_available ? 1 : 0;
 }
@@ -594,13 +581,19 @@ void probe_net_invalidate(void) {
     last_net_refresh = -1000.0;
     last_ip_refresh = -1000.0;
 #if defined(__APPLE__)
+    last_eth_link_refresh = -1000.0;
+    last_wifi_link_refresh = -1000.0;
+    eth_link_name[0] = wifi_link_name[0] = '\0';
+#endif
+}
+
+void probe_net_on_wake(void) {
+    probe_net_invalidate();
+#if defined(__APPLE__)
     primary_iface_expiry = -1000.0;
     primary_iface[0] = '\0';
     name_cache_count = 0;
     type_cache_count = 0;
     last_type_batch = -1000.0;
-    last_eth_link_refresh = -1000.0;
-    last_wifi_link_refresh = -1000.0;
-    eth_link_name[0] = wifi_link_name[0] = '\0';
 #endif
 }

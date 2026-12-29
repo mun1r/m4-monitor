@@ -119,7 +119,7 @@ static NSArray *display_modes(void) {
 static NSArray *local_volumes(void) {
     NSArray *keys = @[NSURLVolumeIsLocalKey, NSURLVolumeTotalCapacityKey,
                       NSURLVolumeAvailableCapacityKey];
-    NSArray *urls = [[NSFileManager defaultManager] mountedVolumeURLsIncludingResourceValuesForKeys:nil
+    NSArray *urls = [[NSFileManager defaultManager] mountedVolumeURLsIncludingResourceValuesForKeys:keys
                               options:NSVolumeEnumerationSkipHiddenVolumes];
     if (!urls) return nil;
     NSMutableArray *items = [NSMutableArray array];

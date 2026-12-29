@@ -131,6 +131,32 @@ static void test_implausible_jump_is_reset(void) {
     assert(sin == 0 && sout == 2000);
 }
 
+static void test_failure_rebase_excludes_outage(void) {
+    ProbeCounterState st;
+    memset(&st, 0, sizeof(st));
+    int64_t rin = 0, rout = 0;
+    uint64_t sin = 0, sout = 0;
+
+    ProbeSample s1[] = { { 1, 1000, 2000 } };
+    ProbeSample s2[] = { { 1, 1500, 2300 } };
+    probe_counter_update(&st, s1, 1, 10.0, &rin, &rout, &sin, &sout);
+    assert(probe_counter_update(&st, s2, 1, 12.0, &rin, &rout, &sin, &sout) == 1);
+    assert(sin == 500 && sout == 300);
+
+    /* Simulate disk_failed(): next tick within 15s must rebase, not leak outage bytes. */
+    st.has_baseline = 0;
+    st.rebase_next = 1;
+    ProbeSample s3[] = { { 1, 9500, 7300 } };
+    assert(probe_counter_update(&st, s3, 1, 14.0, &rin, &rout, &sin, &sout) == 0);
+    assert(rin == -1 && rout == -1);
+    assert(sin == 500 && sout == 300);
+
+    ProbeSample s4[] = { { 1, 9900, 7500 } };
+    assert(probe_counter_update(&st, s4, 1, 16.0, &rin, &rout, &sin, &sout) == 1);
+    assert(rin == 200 && rout == 100);
+    assert(sin == 900 && sout == 500);
+}
+
 int main(void) {
     test_sat_add_and_hash();
     test_baseline_and_normal_rate();
@@ -138,6 +164,7 @@ int main(void) {
     test_pause_gap_and_wake_rebase();
     test_iface_add_and_remove();
     test_implausible_jump_is_reset();
-    printf("counter_test: 6 passed, 0 failed\n");
+    test_failure_rebase_excludes_outage();
+    printf("counter_test: 7 passed, 0 failed\n");
     return 0;
 }

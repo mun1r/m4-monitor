@@ -87,7 +87,7 @@ int64_t probe_net_session_up_bytes(void);
 int64_t probe_net_up_bps(void);
 int64_t probe_network_refresh(void);
 int64_t probe_now_ms(void);
-int64_t probe_process_count(void); /* KERN_PROC_ALL entries, -1 unavailable */
+int64_t probe_process_count(void); /* proc_listallpids entries, -1 unavailable */
 int64_t probe_root_available_bytes(void);
 int64_t probe_root_total_bytes(void);
 int64_t probe_root_used_bytes(void);

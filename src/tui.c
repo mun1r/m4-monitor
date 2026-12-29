@@ -141,40 +141,33 @@ static const char *eighth_block(int64_t rem) {
     }
 }
 
+static int64_t bar_units(int64_t permille, int64_t w, bool ascii) {
+    if (permille <= 0) return 0;
+    if (ascii) return permille >= 1000 ? w : (permille * w + 500) / 1000;
+    int64_t total = w * 8;
+    int64_t raw = permille >= 1000 ? total : (permille * total + 500) / 1000;
+    return raw == 0 ? 1 : raw;
+}
+
 const char *bar_filled(int64_t permille, int64_t width, bool ascii, char *buf, size_t cap) {
     int64_t w = width < 1 ? 1 : width;
     StrBuf sb;
     sb_init(&sb, buf, cap);
-    if (permille <= 0) return buf;
+    int64_t units = bar_units(permille, w, ascii);
+    if (units <= 0) return buf;
     if (ascii) {
-        int64_t filled = permille > 1000 ? w : (permille * w + 500) / 1000;
-        sb_repeat_c(&sb, '#', (size_t)filled);
+        sb_repeat_c(&sb, '#', (size_t)units);
         return buf;
     }
-    int64_t total_units = w * 8;
-    int64_t raw = permille >= 1000 ? total_units : (permille * total_units + 500) / 1000;
-    int64_t units = raw == 0 ? 1 : raw;
-    int64_t full = units / 8;
-    int64_t rem = units % 8;
-    sb_repeat_s(&sb, "█", (size_t)full);
-    if (rem > 0) sb_puts(&sb, eighth_block(rem));
+    sb_repeat_s(&sb, "█", (size_t)(units / 8));
+    if (units % 8 > 0) sb_puts(&sb, eighth_block(units % 8));
     return buf;
 }
 
 const char *bar_empty(int64_t permille, int64_t width, bool ascii, char *buf, size_t cap) {
     int64_t w = width < 1 ? 1 : width;
-    int64_t used = 0;
-    if (permille > 0) {
-        if (ascii) {
-            used = permille > 1000 ? w : (permille * w + 500) / 1000;
-        } else {
-            int64_t total_units = w * 8;
-            int64_t raw = permille >= 1000 ? total_units : (permille * total_units + 500) / 1000;
-            int64_t units = raw == 0 ? 1 : raw;
-            int64_t full = units / 8;
-            used = (units % 8 > 0) ? full + 1 : full;
-        }
-    }
+    int64_t units = bar_units(permille, w, ascii);
+    int64_t used = ascii ? units : (units + 7) / 8;
     int64_t rem = w > used ? w - used : 0;
     StrBuf sb;
     sb_init(&sb, buf, cap);
@@ -216,7 +209,8 @@ const char *spark_block(const char *history, size_t hist_len, int64_t width, boo
 }
 
 /* ---- Styled line builder with exact column width tracking & optional clamping ---- */
-#define LINE_BUF_CAP 1024
+#define LINE_BUF_CAP 640
+#define LINE_POOL_CAP 64
 #define PANEL_MAX_ROWS 16
 #define COL_MAX_ROWS 64
 
@@ -345,16 +339,29 @@ static void line_bar(Line *l, const TuiState *s, int64_t permille, uint32_t hex,
     line_trk(l, s, bar_track(permille, bar_w, s->ascii, buf, sizeof(buf)));
 }
 
+static Line g_line_pool[LINE_POOL_CAP];
+static size_t g_line_pool_used = 0;
+
+static void line_pool_reset(void) { g_line_pool_used = 0; }
+
+static Line *line_pool_alloc(int64_t max_cols) {
+    if (g_line_pool_used >= LINE_POOL_CAP) return NULL;
+    Line *l = &g_line_pool[g_line_pool_used++];
+    line_init(l, max_cols);
+    return l;
+}
+
 typedef struct {
-    Line heading;
+    Line *heading;
     const char *title;
     char note[64];
     uint32_t title_hex;
-    Line rows[PANEL_MAX_ROWS];
+    Line *rows[PANEL_MAX_ROWS];
     size_t count;
 } Panel;
 
 static void panel_init(Panel *p, const char *title, const char *note, uint32_t hex) {
+    p->heading = NULL;
     p->title = title ? title : "";
     if (note && note[0]) snprintf(p->note, sizeof(p->note), "%s", note);
     else p->note[0] = '\0';
@@ -364,8 +371,9 @@ static void panel_init(Panel *p, const char *title, const char *note, uint32_t h
 
 static Line *panel_add_line(Panel *p, int64_t max_cols) {
     if (p->count >= PANEL_MAX_ROWS) return NULL;
-    Line *l = &p->rows[p->count++];
-    line_init(l, max_cols);
+    Line *l = line_pool_alloc(max_cols);
+    if (!l) return NULL;
+    p->rows[p->count++] = l;
     return l;
 }
 
@@ -403,7 +411,7 @@ static const char *core_pct_short(int64_t x10, char *buf, size_t cap) {
     return pad_left(tmp, 4, buf, cap);
 }
 
-static uint32_t core_hex(uint8_t k) { return k == CORE_E ? INK_ACCENT_SOFT : INK_ACCENT; }
+static uint32_t core_hex(uint8_t k) { return k == PROBE_CORE_E ? INK_ACCENT_SOFT : INK_ACCENT; }
 
 static int64_t unified_bar_w(int64_t inner_w) {
     /* 8-col label + bar + 1-col gap + 19-col right-aligned value = 28 fixed cols. */
@@ -414,14 +422,7 @@ static int64_t unified_bar_w(int64_t inner_w) {
 static void add_aligned_bar(Panel *p, const TuiState *s, const char *label,
                             int64_t permille, uint32_t ink, const char *value,
                             int64_t inner_w) {
-    int64_t bw = unified_bar_w(inner_w);
-    char padded[64];
-    int64_t val_col = inner_w - 8 - bw - 1;
-    if (inner_w >= 38 && val_col >= utf8_cols(value) && val_col < (int64_t)sizeof(padded)) {
-        pad_left(value, val_col, padded, sizeof(padded));
-        value = padded;
-    }
-    panel_add_bar_line(p, s, label, permille, ink, value, bw, inner_w);
+    panel_add_bar_line(p, s, label, permille, ink, value, unified_bar_w(inner_w), inner_w);
 }
 
 static const char *format_capacity_val(int64_t used, int64_t total, int64_t pm, char *buf, size_t cap) {
@@ -854,8 +855,9 @@ static void append_rule(Line *line, const TuiState *s, int64_t width) {
 
 static void add_panel(Column *col, Panel *panel, const TuiState *s, int64_t width,
                       bool gap, uint32_t note_ink) {
-    Line *h = &panel->heading;
-    line_init(h, width);
+    Line *h = line_pool_alloc(width);
+    if (!h) return;
+    panel->heading = h;
     line_acc(h, s, panel->title_hex, true, panel->title);
     int64_t remaining = width - h->cols;
     bool note = panel->note[0] && utf8_cols(panel->note) + 2 <= remaining;
@@ -872,7 +874,7 @@ static void add_panel(Column *col, Panel *panel, const TuiState *s, int64_t widt
     if (gap && col->count && col->count < COL_MAX_ROWS) col->rows[col->count++] = NULL;
     if (col->count < COL_MAX_ROWS) col->rows[col->count++] = h;
     for (size_t i = 0; i < panel->count && col->count < COL_MAX_ROWS; i++)
-        col->rows[col->count++] = &panel->rows[i];
+        col->rows[col->count++] = panel->rows[i];
 }
 
 static void emit_row(StrBuf *frame, int64_t pad, const Line *left, const Line *right, int64_t offset) {
@@ -1036,6 +1038,7 @@ static void compact_capacity(Line *line, const TuiState *s, int64_t usage, uint3
 }
 
 static void render_compact_frame(const TuiState *s, int64_t width, int64_t height, StrBuf *frame) {
+    line_pool_reset();
     bool rules = width >= 56 && height >= 12 + (s->diag ? 1 : 0);
     int64_t side_pad = width > 98 ? (width - 96) / 2 : (width > 40 ? 1 : 0);
     int64_t content_w = width - side_pad * 2;
@@ -1248,7 +1251,7 @@ static void render_compact_frame(const TuiState *s, int64_t width, int64_t heigh
         budget -= 2;
     }
     for (size_t r = 0; r < card->count && (int64_t)r < budget; r++)
-        emit_row(frame, side_pad, &card->rows[r], NULL, 0);
+        emit_row(frame, side_pad, card->rows[r], NULL, 0);
     if (rules) emit_row(frame, side_pad, &rule, NULL, 0);
 
     Line ftr;
@@ -1286,6 +1289,7 @@ void render_frame(TuiState *s, int64_t width, int64_t height, StrBuf *frame) {
         render_compact_frame(s, width, height, frame);
         return;
     }
+    line_pool_reset();
     bool wide = width >= 100;
     /* Detailed frame needs 29 rows wide / 48 one-column (+1 diag);
      * below that it would scroll, so stay in the shorter layout. */
@@ -1534,9 +1538,9 @@ int run_tui(SampleMask mode, bool diag, int64_t interval_s, bool compact,
     refresh_tui_state(&state);
     state.last_refresh_ms = probe_now_ms();
 
-    static char frame_raw[32768];
-    static char prev_raw[32768];
-    static char diff_raw[32768];
+    static char frame_bufs[2][16384];
+    static char diff_raw[16384];
+    int cur_idx = 0;
     size_t prev_len = 0;
     bool dirty = true;
     int64_t next_early_ms = 0;
@@ -1550,13 +1554,14 @@ int run_tui(SampleMask mode, bool diag, int64_t interval_s, bool compact,
             int64_t cols = 80, rows = 24;
             term_get_size(&cols, &rows);
             StrBuf frame;
-            sb_init(&frame, frame_raw, sizeof(frame_raw));
+            sb_init(&frame, frame_bufs[cur_idx], sizeof(frame_bufs[cur_idx]));
             render_frame(&state, cols, rows, &frame);
-            size_t diff_len = frame_diff(prev_raw, prev_len, frame.data, frame.len,
+            size_t diff_len = frame_diff(frame_bufs[1 - cur_idx], prev_len,
+                                         frame.data, frame.len,
                                          diff_raw, sizeof(diff_raw));
             if (diff_len > 0) term_write_all(diff_raw, (int64_t)diff_len);
             else term_write_all(frame.data, (int64_t)frame.len);
-            memcpy(prev_raw, frame.data, frame.len);
+            cur_idx = 1 - cur_idx;
             prev_len = frame.len;
             dirty = false;
         }
@@ -1565,9 +1570,10 @@ int run_tui(SampleMask mode, bool diag, int64_t interval_s, bool compact,
         /* Sleep until the refresh deadline (forever when paused): keys and
          * SIGWINCH/SIGTERM interrupt poll (handlers have no SA_RESTART),
          * so no periodic wakeups are needed. */
+        int64_t next_at = 0;
         int64_t wait_ms = -1;
         if (!state.paused) {
-            int64_t next_at = state.last_refresh_ms + state.interval_s * 1000;
+            next_at = state.last_refresh_ms + state.interval_s * 1000;
             if (next_early_ms > 0 && next_early_ms < next_at) next_at = next_early_ms;
             int64_t rem = next_at - now;
             wait_ms = rem > 0 ? rem : 0;
@@ -1575,13 +1581,15 @@ int run_tui(SampleMask mode, bool diag, int64_t interval_s, bool compact,
 
         int64_t key = term_poll_key(wait_ms);
         if (key == -2) break;
-        /* Poll even on overdue ticks so a slow sampler cannot starve input. */
-        if (key < 0 && wait_ms == 0) {
-            state.last_refresh_ms = now;
-            next_early_ms = 0;
-            refresh_tui_state(&state);
-            state.ticks++;
-            dirty = true;
+        if (key < 0 && !state.paused && !term_interrupted()) {
+            int64_t after = wait_ms > 0 ? probe_now_ms() : now;
+            if (after < 0 || after >= next_at) {
+                state.last_refresh_ms = after >= 0 ? after : now;
+                next_early_ms = 0;
+                refresh_tui_state(&state);
+                state.ticks++;
+                dirty = true;
+            }
         }
         if (key >= 0) {
             bool was_paused = state.paused;
