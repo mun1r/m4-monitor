@@ -505,10 +505,11 @@ static int fill_smart_state(const ProbeNVMeSMARTData *raw,
         (double)raw->DATA_UNITS_READ[1] * 18446744073709551616.0;
     double written_units = (double)raw->DATA_UNITS_WRITTEN[0] +
         (double)raw->DATA_UNITS_WRITTEN[1] * 18446744073709551616.0;
-    smart_read_tb_x100 =
-        (int64_t)(read_units * 512000.0 / 1e12 * 100.0 + 0.5);
-    smart_written_tb_x100 =
-        (int64_t)(written_units * 512000.0 / 1e12 * 100.0 + 0.5);
+    double read_tb = read_units * 512000.0 / 1e12 * 100.0 + 0.5;
+    double written_tb = written_units * 512000.0 / 1e12 * 100.0 + 0.5;
+    const double max_i64 = (double)INT64_MAX;
+    smart_read_tb_x100 = !(read_tb < max_i64) ? INT64_MAX : (int64_t)read_tb;
+    smart_written_tb_x100 = !(written_tb < max_i64) ? INT64_MAX : (int64_t)written_tb;
     if (temp_k >= 273 && temp_k < 450) {
         double c = (double)temp_k - 273.15;
         if (c < 0.0) c = 0.0;

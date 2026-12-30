@@ -782,6 +782,44 @@ static void test_term_dequeue_and_sample_guards(void) {
     assert(sb.len > 0 && sb.len < 16384 - 1);
 }
 
+static void test_strbuf_sleep_and_ascii_sanitization(void) {
+    char b[32];
+    assert(strcmp(format_count(12345, b, 4), "123") == 0);
+    assert(strcmp(format_count(12345, b, 2), "1") == 0);
+    assert(strcmp(format_count(12345, b, 16), "12345") == 0);
+
+    assert(probe_sleep_gap_detected(10.0, 12.0, 10.0, 17.0) == 0);
+    assert(probe_sleep_gap_detected(10.0, 12.0, 10.0, 17.1) == 1);
+    assert(probe_sleep_gap_detected(-1.0, 12.0, 10.0, 30.0) == 0);
+    assert(probe_sleep_gap_detected(10.0, 12.0, -1.0, 30.0) == 0);
+
+    char clean[8];
+    probe_copy_ascii(clean, sizeof(clean), "A\x1b[31m\n\r\t\x7f\xC3\xA9" "B");
+    assert(strcmp(clean, "A[31mB") == 0);
+    probe_copy_ascii(clean, 4, "ABCDEF");
+    assert(strcmp(clean, "ABC") == 0);
+
+    assert(strcmp(format_link_speed(999500000LL, b, sizeof(b)), "1 Gbps") == 0);
+    assert(strcmp(format_link_speed(999499999LL, b, sizeof(b)), "999 Mbps") == 0);
+    assert(strcmp(format_link_speed(999500LL, b, sizeof(b)), "1 Mbps") == 0);
+    assert(strcmp(format_link_speed(999499LL, b, sizeof(b)), "999 Kbps") == 0);
+
+    TuiState s = {0};
+    s.snap = snapshot_empty();
+    s.mode = 0x1f;
+    s.compact = true;
+    s.diag = true;
+    s.ticks = 30;
+    s.diag_info = (ProbeDiag){ 8, 0, 6, 1, 3, 0 };
+    static char fbuf[16384], plain[16384];
+    StrBuf sb;
+    sb_init(&sb, fbuf, sizeof(fbuf));
+    render_frame(&s, 58, 13, &sb);
+    assert(max_line_cols(sb.data) <= 58);
+    strip_ansi(sb.data, plain, sizeof(plain));
+    if (contains(plain, "tick")) assert(contains(plain, "tick 30"));
+}
+
 int main(void) {
     test_live_contracts();
     test_formatters();
@@ -797,6 +835,7 @@ int main(void) {
     test_alerts_and_ascii();
     test_frame_diff_and_height_fit();
     test_term_dequeue_and_sample_guards();
-    printf("monitor_test: 14 passed, 0 failed\n");
+    test_strbuf_sleep_and_ascii_sanitization();
+    printf("monitor_test: 15 passed, 0 failed\n");
     return 0;
 }

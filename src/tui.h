@@ -32,12 +32,7 @@ typedef struct {
     bool ascii;
     bool color;
     bool light_theme;
-    int64_t net_ms;
-    int64_t disk_ms;
-    int64_t smart_ms;
-    int64_t classify_count;
-    int64_t ip_count;
-    int64_t wake_count;
+    ProbeDiag diag_info;
     int64_t last_refresh_ms;
 } TuiState;
 

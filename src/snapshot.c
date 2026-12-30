@@ -312,7 +312,7 @@ const char *format_memory_pressure(int64_t level) {
 const char *format_link_speed(int64_t bps, char *buf, size_t cap) {
     if (bps <= 0) return fmt_dash(buf, cap);
     StrBuf sb = fmt_sb(buf, cap);
-    if (bps >= 1000000000LL) {
+    if (bps >= 999500000LL) {
         int64_t tenth = (bps + 50000000LL) / 100000000LL;
         sb_put_u64(&sb, (uint64_t)(tenth / 10));
         if (tenth % 10 != 0) {
@@ -320,7 +320,7 @@ const char *format_link_speed(int64_t bps, char *buf, size_t cap) {
             sb_putc(&sb, (char)('0' + (tenth % 10)));
         }
         sb_puts(&sb, " Gbps");
-    } else if (bps >= 1000000LL) {
+    } else if (bps >= 999500LL) {
         sb_put_u64(&sb, (uint64_t)((bps + 500000LL) / 1000000LL));
         sb_puts(&sb, " Mbps");
     } else if (bps >= 1000LL) {
