@@ -193,8 +193,6 @@ static void publish_network(NetIface *ifaces, int n, double now) {
 
 #if defined(__APPLE__)
 #include <CoreFoundation/CoreFoundation.h>
-#include <SystemConfiguration/SystemConfiguration.h>
-#include <errno.h>
 #include <net/route.h>
 
 /* Classification cache: ONE batch SCNetworkInterfaceCopyAll() fills
@@ -309,13 +307,9 @@ static int64_t read_link_speed_prop(io_registry_entry_t entry) {
     CFTypeRef ref = IORegistryEntryCreateCFProperty(
         entry, CFSTR("IOLinkSpeed"), kCFAllocatorDefault, 0);
     if (!ref) return -1;
-    int64_t bps = -1;
-    if (CFGetTypeID(ref) == CFNumberGetTypeID()) {
-        int64_t v = 0;
-        if (CFNumberGetValue((CFNumberRef)ref, kCFNumberSInt64Type, &v) &&
-            v > 0 && v <= 400000000000LL)
-            bps = v;
-    }
+    int64_t bps = -1, v = 0;
+    if (probe_cfnumber_i64(ref, &v) && v > 0 && v <= 400000000000LL)
+        bps = v;
     CFRelease(ref);
     return bps;
 }

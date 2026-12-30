@@ -75,8 +75,8 @@ static inline void sb_put_u64(StrBuf *sb, uint64_t v) {
     } while (v != 0);
     if (sb->len + 1 >= sb->cap) return;
     size_t avail = sb->cap - sb->len - 1;
-    if (n > avail) n = avail;
-    for (size_t i = 0; i < n; i++) sb->data[sb->len++] = tmp[n - 1 - i];
+    size_t take = n > avail ? avail : n;
+    for (size_t i = 0; i < take; i++) sb->data[sb->len++] = tmp[n - 1 - i];
     sb->data[sb->len] = '\0';
 }
 

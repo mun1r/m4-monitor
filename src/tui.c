@@ -511,6 +511,19 @@ static void add_compact_usage(Panel *p, const TuiState *s, int64_t width,
     }
 }
 
+static void append_core_bar(Line *l, const TuiState *s, size_t idx, int64_t cw, const char *lead) {
+    uint32_t hex = core_hex(s->snap.core_kinds[idx]);
+    char tag[32], ps[32], sp[32];
+    const char *pad = s->snap.core_slots[idx] < 10 ? "  " : " ";
+    snprintf(tag, sizeof(tag), "%s%s%" PRId64 "%s", lead, core_kind_tag(s->snap.core_kinds[idx]),
+             s->snap.core_slots[idx], pad);
+    if (lead[0] && !line_can_fit(l, utf8_cols(tag) + cw + 5)) return;
+    line_acc(l, s, hex, true, tag);
+    line_bar(l, s, s->snap.core_pcts[idx], hex, cw);
+    snprintf(sp, sizeof(sp), " %s", core_pct_short(s->snap.core_pcts[idx], ps, sizeof(ps)));
+    line_acc(l, s, hex, false, sp);
+}
+
 static void build_cpu(Panel *p, const TuiState *s, bool detailed, bool tall, int64_t inner_w) {
     panel_init(p, "CPU", "", INK_TEXT);
     if (s->snap.processes >= 0)
@@ -538,31 +551,8 @@ static void build_cpu(Panel *p, const TuiState *s, bool detailed, bool tall, int
             for (size_t r = 0; r < half; r++) {
                 Line *l = panel_add_line(p, inner_w);
                 if (!l) break;
-                uint32_t lh = core_hex(s->snap.core_kinds[r]);
-                char lt[32], sp[32], ps[32];
-                if (s->snap.core_slots[r] < 10)
-                    snprintf(lt, sizeof(lt), "%s%" PRId64 "  ", core_kind_tag(s->snap.core_kinds[r]), s->snap.core_slots[r]);
-                else
-                    snprintf(lt, sizeof(lt), "%s%" PRId64 " ", core_kind_tag(s->snap.core_kinds[r]), s->snap.core_slots[r]);
-                line_acc(l, s, lh, true, lt);
-                line_bar(l, s, s->snap.core_pcts[r], lh, cw);
-                snprintf(sp, sizeof(sp), " %s", core_pct_short(s->snap.core_pcts[r], ps, sizeof(ps)));
-                line_acc(l, s, lh, false, sp);
-                size_t ri = r + half;
-                if (ri < n) {
-                    uint32_t rh = core_hex(s->snap.core_kinds[ri]);
-                    char rt[32];
-                    if (s->snap.core_slots[ri] < 10)
-                        snprintf(rt, sizeof(rt), "  %s%" PRId64 "  ", core_kind_tag(s->snap.core_kinds[ri]), s->snap.core_slots[ri]);
-                    else
-                        snprintf(rt, sizeof(rt), "  %s%" PRId64 " ", core_kind_tag(s->snap.core_kinds[ri]), s->snap.core_slots[ri]);
-                    if (line_can_fit(l, utf8_cols(rt) + cw + 5)) {
-                        line_acc(l, s, rh, true, rt);
-                        line_bar(l, s, s->snap.core_pcts[ri], rh, cw);
-                        snprintf(sp, sizeof(sp), " %s", core_pct_short(s->snap.core_pcts[ri], ps, sizeof(ps)));
-                        line_acc(l, s, rh, false, sp);
-                    }
-                }
+                append_core_bar(l, s, r, cw, "");
+                if (r + half < n) append_core_bar(l, s, r + half, cw, "  ");
             }
         } else {
             int64_t per_row = inner_w / 8;
@@ -1037,6 +1027,36 @@ static void compact_capacity(Line *line, const TuiState *s, int64_t usage, uint3
     line_pri(line, s, value);
 }
 
+static void emit_diag_line(StrBuf *frame, const TuiState *s, int64_t side_pad,
+                           int64_t content_w, bool compact) {
+    const ProbeDiag *d = &s->diag_info;
+    sb_puts(frame, "\r\n");
+    sb_repeat_c(frame, ' ', (size_t)side_pad);
+    Line dl;
+    line_init(&dl, content_w);
+    char seg[64];
+    snprintf(seg, sizeof(seg), "diag mask 0x%x%s:", (unsigned)s->mode, compact ? " (compact)" : "");
+    line_dim(&dl, s, seg);
+    const char *segs[7];
+    char bufs[7][48];
+    size_t n = 0;
+    snprintf(bufs[n], sizeof(bufs[n]), " net %" PRId64 "ms", d->net_ms); segs[n] = bufs[n]; n++;
+    snprintf(bufs[n], sizeof(bufs[n]), " disk %" PRId64 "ms", d->disk_ms); segs[n] = bufs[n]; n++;
+    snprintf(bufs[n], sizeof(bufs[n]), " smart %" PRId64 "ms", d->smart_ms); segs[n] = bufs[n]; n++;
+    if (!compact) {
+        snprintf(bufs[n], sizeof(bufs[n]), " classify x%" PRId64, d->classify_count); segs[n] = bufs[n]; n++;
+        snprintf(bufs[n], sizeof(bufs[n]), " ip x%" PRId64, d->ip_count); segs[n] = bufs[n]; n++;
+    }
+    snprintf(bufs[n], sizeof(bufs[n]), " wake %" PRId64, d->wake_count); segs[n] = bufs[n]; n++;
+    snprintf(bufs[n], sizeof(bufs[n]), " tick %" PRIu64, s->ticks); segs[n] = bufs[n]; n++;
+    for (size_t i = 0; i < n; i++) {
+        if (!line_can_fit(&dl, utf8_cols(segs[i]))) break;
+        line_dim(&dl, s, segs[i]);
+    }
+    sb_putn(frame, dl.raw, dl.len);
+    sb_puts(frame, "\x1b[0m\x1b[K");
+}
+
 static void render_compact_frame(const TuiState *s, int64_t width, int64_t height, StrBuf *frame) {
     line_pool_reset();
     bool rules = width >= 56 && height >= 12 + (s->diag ? 1 : 0);
@@ -1260,19 +1280,7 @@ static void render_compact_frame(const TuiState *s, int64_t width, int64_t heigh
     sb_putn(frame, ftr.raw, ftr.len);
     sb_puts(frame, "\x1b[0m\x1b[K");
 
-    if (s->diag) {
-        sb_puts(frame, "\r\n");
-        sb_repeat_c(frame, ' ', (size_t)side_pad);
-        Line dl;
-        line_init(&dl, content_w);
-        char dbuf[256];
-        snprintf(dbuf, sizeof(dbuf),
-            "diag mask 0x%x (compact): net %" PRId64 "ms disk %" PRId64 "ms smart %" PRId64 "ms wake %" PRId64 " tick %" PRIu64,
-            (unsigned)s->mode, s->net_ms, s->disk_ms, s->smart_ms, s->wake_count, s->ticks);
-        line_dim(&dl, s, dbuf);
-        sb_putn(frame, dl.raw, dl.len);
-        sb_puts(frame, "\x1b[0m\x1b[K");
-    }
+    if (s->diag) emit_diag_line(frame, s, side_pad, content_w, true);
     sb_puts(frame, "\x1b[J\x1b[?2026l");
 }
 
@@ -1357,34 +1365,13 @@ void render_frame(TuiState *s, int64_t width, int64_t height, StrBuf *frame) {
     sb_putn(frame, ftr.raw, ftr.len);
     sb_puts(frame, "\x1b[0m\x1b[K");
 
-    if (s->diag) {
-        sb_puts(frame, "\r\n");
-        sb_repeat_c(frame, ' ', (size_t)side_pad);
-        Line dl;
-        line_init(&dl, content_w);
-        char dbuf[256];
-        snprintf(dbuf, sizeof(dbuf),
-            "diag mask 0x%x: net %" PRId64 "ms disk %" PRId64 "ms smart %" PRId64 "ms classify x%" PRId64 " ip x%" PRId64 " wake %" PRId64 " tick %" PRIu64,
-            (unsigned)s->mode, s->net_ms, s->disk_ms, s->smart_ms,
-            s->classify_count, s->ip_count, s->wake_count, s->ticks);
-        line_dim(&dl, s, dbuf);
-        sb_putn(frame, dl.raw, dl.len);
-        sb_puts(frame, "\x1b[0m\x1b[K");
-    }
+    if (s->diag) emit_diag_line(frame, s, side_pad, content_w, false);
     sb_puts(frame, "\x1b[J\x1b[?2026l");
 }
 
 static void refresh_tui_state(TuiState *s) {
     s->snap = sample_live(s->mode);
-    if (s->diag) {
-        ProbeDiag d = probe_diag();
-        s->smart_ms = d.smart_ms;
-        s->net_ms = d.net_ms;
-        s->disk_ms = d.disk_ms;
-        s->classify_count = d.classify_count;
-        s->ip_count = d.ip_count;
-        s->wake_count = d.wake_count;
-    }
+    if (s->diag) s->diag_info = probe_diag();
     int64_t now = probe_now_ms();
     history_push(&s->history, spark_char(s->snap.cpu_x10), now);
     history_push(&s->gpu_history, spark_char(s->snap.gpu.total), now);

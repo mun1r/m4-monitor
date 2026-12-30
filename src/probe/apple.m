@@ -7,6 +7,7 @@
 #import <IOKit/IOKitKeys.h>
 #import <IOKit/ps/IOPowerSources.h>
 #import <IOKit/ps/IOPSKeys.h>
+#include <math.h>
 #include <sys/sysctl.h>
 #include "snapshot.h"
 #include "sampler_internal.h"
@@ -110,7 +111,7 @@ static NSArray *display_modes(void) {
         double hz = CGDisplayModeGetRefreshRate(mode);
         [items addObject:@{@"id": @(list[i]), @"width_px": @(CGDisplayModeGetPixelWidth(mode)),
                            @"height_px": @(CGDisplayModeGetPixelHeight(mode)),
-                           @"refresh_hz": hz > 0 ? @(hz) : [NSNull null]}];
+                           @"refresh_hz": (isfinite(hz) && hz > 0) ? @(hz) : [NSNull null]}];
         CGDisplayModeRelease(mode);
     }
     return items.count ? items : nil;
@@ -139,14 +140,16 @@ static NSArray *local_volumes(void) {
 static void network_settings(NSMutableDictionary *result) {
     SCDynamicStoreRef store = SCDynamicStoreCreate(NULL, CFSTR("m4-monitor"), NULL, NULL);
     if (!store) return;
-    CFDictionaryRef dns = SCDynamicStoreCopyValue(store, CFSTR("State:/Network/Global/DNS"));
-    CFDictionaryRef ip = SCDynamicStoreCopyValue(store, CFSTR("State:/Network/Global/IPv4"));
+    CFPropertyListRef dns = SCDynamicStoreCopyValue(store, CFSTR("State:/Network/Global/DNS"));
+    CFPropertyListRef ip = SCDynamicStoreCopyValue(store, CFSTR("State:/Network/Global/IPv4"));
     if (dns) {
-        result[@"global_dns_servers"] = [(NSDictionary *)dns objectForKey:(NSString *)kSCPropNetDNSServerAddresses];
+        if (CFGetTypeID(dns) == CFDictionaryGetTypeID())
+            result[@"global_dns_servers"] = [(NSDictionary *)dns objectForKey:(NSString *)kSCPropNetDNSServerAddresses];
         CFRelease(dns);
     }
     if (ip) {
-        result[@"ipv4_router"] = [(NSDictionary *)ip objectForKey:(NSString *)kSCPropNetIPv4Router];
+        if (CFGetTypeID(ip) == CFDictionaryGetTypeID())
+            result[@"ipv4_router"] = [(NSDictionary *)ip objectForKey:(NSString *)kSCPropNetIPv4Router];
         CFRelease(ip);
     }
     CFRelease(store);
