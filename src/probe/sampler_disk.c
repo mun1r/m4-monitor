@@ -42,11 +42,14 @@ static void refresh_root_capacity(double now) {
     struct statvfs v;
     root_total = root_used = root_avail = -1;
     if (statvfs("/", &v) != 0 || v.f_frsize == 0) return;
-    __int128 total = (__int128)v.f_blocks * v.f_frsize;
-    __int128 avail = (__int128)v.f_bavail * v.f_frsize;
-    if (total <= 0 || avail < 0 || avail > total) return;
-    root_total = probe_clamp_i64((uint64_t)total);
-    root_avail = probe_clamp_i64((uint64_t)avail);
+    uint64_t fr = (uint64_t)v.f_frsize;
+    uint64_t blocks = (uint64_t)v.f_blocks;
+    uint64_t bavail = (uint64_t)v.f_bavail;
+    if (blocks == 0 || bavail > blocks) return;
+    uint64_t max_blocks = (uint64_t)INT64_MAX / fr;
+    root_total = blocks > max_blocks ? INT64_MAX : (int64_t)(blocks * fr);
+    root_avail = bavail > max_blocks ? INT64_MAX : (int64_t)(bavail * fr);
+    if (root_avail > root_total) return;
     root_used = root_total - root_avail; /* df-style; includes APFS purgeable */
 }
 
@@ -215,29 +218,23 @@ static int disk_refresh(void) {
     CFUUIDGetConstantUUIDWithBytes(NULL, 0xCC, 0xD1, 0xDB, 0x19, 0xFD, \
         0x9A, 0x4D, 0xAF, 0xBF, 0x95, 0x12, 0x45, 0x4B, 0x23, 0x0A, 0xB6)
 
-#pragma pack(push, 1)
+/* Standard 512-byte NVMe SMART / Health Information log (Log Page 02h),
+ * decoded explicitly in little-endian to avoid #pragma pack and unaligned reads. */
 typedef struct {
-    uint8_t  CRITICAL_WARNING;
-    uint16_t TEMPERATURE;
-    uint8_t  AVAILABLE_SPARE;
-    uint8_t  AVAILABLE_SPARE_THRESHOLD;
-    uint8_t  PERCENTAGE_USED;
-    uint8_t  RESERVED1[26];
-    uint64_t DATA_UNITS_READ[2];
-    uint64_t DATA_UNITS_WRITTEN[2];
-    uint64_t HOST_READ_COMMANDS[2];
-    uint64_t HOST_WRITE_COMMANDS[2];
-    uint64_t CONTROLLER_BUSY_TIME[2];
-    uint64_t POWER_CYCLES[2];
-    uint64_t POWER_ON_HOURS[2];
-    uint64_t UNSAFE_SHUTDOWNS[2];
-    uint64_t MEDIA_ERRORS[2];
-    uint64_t NUM_ERROR_INFO_LOG_ENTRIES[2];
-    uint8_t  RESERVED2[320];
+    uint8_t bytes[512];
 } ProbeNVMeSMARTData;
-#pragma pack(pop)
 _Static_assert(sizeof(ProbeNVMeSMARTData) == 512,
-               "NVMe SMART data struct must be 512 bytes");
+               "NVMe SMART data buffer must be 512 bytes");
+
+static uint16_t nvme_le16(const uint8_t *p) {
+    return (uint16_t)p[0] | (uint16_t)((uint16_t)p[1] << 8);
+}
+
+static uint64_t nvme_le64(const uint8_t *p) {
+    uint64_t v = 0;
+    for (int i = 0; i < 8; i++) v |= (uint64_t)p[i] << (i * 8);
+    return v;
+}
 
 typedef struct {
     IUNKNOWN_C_GUTS;
@@ -470,28 +467,32 @@ static void clear_smart_state(void) {
  * data units are 512000 bytes, wear remaining clamps at 0. */
 static int fill_smart_state(const ProbeNVMeSMARTData *raw,
                             const char *model) {
-    int any_counter = raw->DATA_UNITS_READ[0] || raw->DATA_UNITS_READ[1] ||
-        raw->DATA_UNITS_WRITTEN[0] || raw->DATA_UNITS_WRITTEN[1] ||
-        raw->POWER_CYCLES[0] || raw->POWER_CYCLES[1] ||
-        raw->POWER_ON_HOURS[0] || raw->POWER_ON_HOURS[1] ||
-        raw->MEDIA_ERRORS[0] || raw->MEDIA_ERRORS[1];
-    int spare = raw->AVAILABLE_SPARE;
-    int threshold = raw->AVAILABLE_SPARE_THRESHOLD;
-    int used = raw->PERCENTAGE_USED;
-    int temp_k = raw->TEMPERATURE;
+    const uint8_t *b = raw->bytes;
+    int critical_warning = b[0];
+    int temp_k = nvme_le16(b + 1);
+    int spare = b[3];
+    int threshold = b[4];
+    int used = b[5];
+    uint64_t read_lo = nvme_le64(b + 32), read_hi = nvme_le64(b + 40);
+    uint64_t written_lo = nvme_le64(b + 48), written_hi = nvme_le64(b + 56);
+    uint64_t cycles_lo = nvme_le64(b + 112), cycles_hi = nvme_le64(b + 120);
+    uint64_t hours_lo = nvme_le64(b + 128), hours_hi = nvme_le64(b + 136);
+    uint64_t media_lo = nvme_le64(b + 160), media_hi = nvme_le64(b + 168);
+    int any_counter = read_lo || read_hi || written_lo || written_hi ||
+        cycles_lo || cycles_hi || hours_lo || hours_hi ||
+        media_lo || media_hi;
     if (spare > 100 || threshold > 100) return 0; /* NVMe percentage_used may exceed 100 */
     if (!any_counter && !(temp_k > 200 && temp_k < 450) && spare == 0 &&
         threshold == 0 && used == 0)
         return 0;
     clear_smart_state();
     smart_available = 1;
-    smart_critical_warning = raw->CRITICAL_WARNING;
+    smart_critical_warning = critical_warning;
     smart_percentage_used = used;
     smart_wear_remaining = used > 100 ? 0 : 100 - used;
     smart_spare = spare;
     smart_spare_threshold = threshold;
-    smart_media_errors = raw->MEDIA_ERRORS[1] != 0
-        ? INT64_MAX : probe_clamp_i64(raw->MEDIA_ERRORS[0]);
+    smart_media_errors = media_hi != 0 ? INT64_MAX : probe_clamp_i64(media_lo);
     /* Composite health policy (not a single raw NVMe flag): OK requires no
      * critical warning, zero media errors, spare >= threshold, and used < 100%. */
     smart_status_ok = smart_critical_warning == 0 &&
@@ -501,10 +502,10 @@ static int fill_smart_state(const ProbeNVMeSMARTData *raw,
         strncpy(smart_model, model, sizeof(smart_model) - 1);
         smart_model[sizeof(smart_model) - 1] = '\0';
     }
-    double read_units = (double)raw->DATA_UNITS_READ[0] +
-        (double)raw->DATA_UNITS_READ[1] * 18446744073709551616.0;
-    double written_units = (double)raw->DATA_UNITS_WRITTEN[0] +
-        (double)raw->DATA_UNITS_WRITTEN[1] * 18446744073709551616.0;
+    double read_units = (double)read_lo +
+        (double)read_hi * 18446744073709551616.0;
+    double written_units = (double)written_lo +
+        (double)written_hi * 18446744073709551616.0;
     double read_tb = read_units * 512000.0 / 1e12 * 100.0 + 0.5;
     double written_tb = written_units * 512000.0 / 1e12 * 100.0 + 0.5;
     const double max_i64 = (double)INT64_MAX;
@@ -515,10 +516,8 @@ static int fill_smart_state(const ProbeNVMeSMARTData *raw,
         if (c < 0.0) c = 0.0;
         smart_temp_c_x10 = (int64_t)(c * 10.0 + 0.5);
     }
-    smart_power_cycles = raw->POWER_CYCLES[1] != 0
-        ? INT64_MAX : probe_clamp_i64(raw->POWER_CYCLES[0]);
-    smart_power_on_hours = raw->POWER_ON_HOURS[1] != 0
-        ? INT64_MAX : probe_clamp_i64(raw->POWER_ON_HOURS[0]);
+    smart_power_cycles = cycles_hi != 0 ? INT64_MAX : probe_clamp_i64(cycles_lo);
+    smart_power_on_hours = hours_hi != 0 ? INT64_MAX : probe_clamp_i64(hours_lo);
     return 1;
 }
 

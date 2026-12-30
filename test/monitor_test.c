@@ -802,7 +802,7 @@ static void test_strbuf_sleep_and_ascii_sanitization(void) {
     assert(strcmp(format_link_speed(999500000LL, b, sizeof(b)), "1 Gbps") == 0);
     assert(strcmp(format_link_speed(999499999LL, b, sizeof(b)), "999 Mbps") == 0);
     assert(strcmp(format_link_speed(999500LL, b, sizeof(b)), "1 Mbps") == 0);
-    assert(strcmp(format_link_speed(999499LL, b, sizeof(b)), "999 Kbps") == 0);
+    assert(strcmp(format_link_speed(999499LL, b, sizeof(b)), "999 kbps") == 0);
 
     TuiState s = {0};
     s.snap = snapshot_empty();
@@ -818,6 +818,57 @@ static void test_strbuf_sleep_and_ascii_sanitization(void) {
     assert(max_line_cols(sb.data) <= 58);
     strip_ansi(sb.data, plain, sizeof(plain));
     if (contains(plain, "tick")) assert(contains(plain, "tick 30"));
+}
+
+static void test_standards_compliance(void) {
+    assert(detect_color_depth("truecolor", NULL, "xterm") == COLOR_TRUECOLOR);
+    assert(detect_color_depth("24bit", NULL, "xterm") == COLOR_TRUECOLOR);
+    assert(detect_color_depth(NULL, "Apple_Terminal", "xterm-256color") == COLOR_TRUECOLOR);
+    assert(detect_color_depth(NULL, NULL, "xterm-256color") == COLOR_256);
+    assert(detect_color_depth(NULL, NULL, "xterm") == COLOR_16);
+    assert(detect_color_depth(NULL, NULL, "linux") == COLOR_16);
+    assert(detect_color_depth(NULL, NULL, NULL) == COLOR_16);
+
+    assert(parse_colorfgbg_light("0;15") == true);
+    assert(parse_colorfgbg_light("15;0") == false);
+    assert(parse_colorfgbg_light("0;99999999999999999999") == false);
+    assert(parse_colorfgbg_light("0;7abc") == false);
+    assert(parse_colorfgbg_light("") == false);
+    assert(parse_colorfgbg_light(NULL) == false);
+
+    const unsigned char osc_bel[] = "\x1b]0;title\x07q";
+    size_t pos = 0;
+    assert(term_dequeue_key(osc_bel, &pos, sizeof(osc_bel) - 1) == 'q');
+    const unsigned char osc_st[] = "\x1b]2;win\x1b\\c";
+    pos = 0;
+    assert(term_dequeue_key(osc_st, &pos, sizeof(osc_st) - 1) == 'c');
+
+    TuiState s = {0};
+    s.snap = snapshot_empty();
+    s.interval_s = 2;
+    s.color = true;
+    s.color_depth = COLOR_256;
+    s.snap.total_memory = INT64_MAX;
+    s.snap.mem_used = INT64_MAX / 2;
+    s.snap.smart_status_ok = 1;
+    /* Wide CJK + combining acute accent to exercise display-width clamping. */
+    strcpy(s.snap.smart_model, "\xe6\x97\xa5\xe6\x9c\xac" "e\xcc\x81");
+
+    static char fbuf[32768];
+    StrBuf sb;
+    sb_init(&sb, fbuf, sizeof(fbuf));
+    render_frame(&s, 120, 30, &sb);
+    assert(contains(sb.data, "\x1b[38;5;"));
+    assert(!contains(sb.data, "\x1b[38;2;"));
+    assert(contains(sb.data, "50%"));
+
+    s.color_depth = COLOR_16;
+    sb_init(&sb, fbuf, sizeof(fbuf));
+    render_frame(&s, 120, 30, &sb);
+    assert(!contains(sb.data, "\x1b[38;2;"));
+    assert(!contains(sb.data, "\x1b[38;5;"));
+    assert(contains(sb.data, "\x1b[94m") || contains(sb.data, "\x1b[1;94m") ||
+           contains(sb.data, "\x1b[90m") || contains(sb.data, "\x1b[37m"));
 }
 
 int main(void) {
@@ -836,6 +887,7 @@ int main(void) {
     test_frame_diff_and_height_fit();
     test_term_dequeue_and_sample_guards();
     test_strbuf_sleep_and_ascii_sanitization();
-    printf("monitor_test: 15 passed, 0 failed\n");
+    test_standards_compliance();
+    printf("monitor_test: 16 passed, 0 failed\n");
     return 0;
 }

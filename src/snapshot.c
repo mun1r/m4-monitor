@@ -325,7 +325,7 @@ const char *format_link_speed(int64_t bps, char *buf, size_t cap) {
         sb_puts(&sb, " Mbps");
     } else if (bps >= 1000LL) {
         sb_put_u64(&sb, (uint64_t)((bps + 500LL) / 1000LL));
-        sb_puts(&sb, " Kbps");
+        sb_puts(&sb, " kbps");
     } else {
         sb_put_u64(&sb, (uint64_t)bps);
         sb_puts(&sb, " bps");

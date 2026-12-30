@@ -59,7 +59,7 @@ static int smc_open(void) {
         PROBE_IO_MAIN_PORT, IOServiceMatching("AppleSMC"));
     if (svc == 0) return 0;
     io_connect_t conn = 0;
-    kern_return_t kr = IOServiceOpen(svc, mach_task_self_, 0, &conn);
+    kern_return_t kr = IOServiceOpen(svc, mach_task_self(), 0, &conn);
     IOObjectRelease(svc);
     if (kr != KERN_SUCCESS || conn == 0) return 0;
     smc_conn = conn;

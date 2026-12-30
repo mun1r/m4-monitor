@@ -67,9 +67,10 @@ static int64_t total_memory_bytes(void) {
     long pages = sysconf(_SC_PHYS_PAGES);
     long page_size = sysconf(_SC_PAGE_SIZE);
     if (pages <= 0 || page_size <= 0) return -1;
-    __int128 total = (__int128)pages * (__int128)page_size;
-    if (total > INT64_MAX) return -1;
-    cached_total_memory = (int64_t)total;
+    uint64_t p = (uint64_t)pages;
+    uint64_t ps = (uint64_t)page_size;
+    if (p > (uint64_t)INT64_MAX / ps) return -1;
+    cached_total_memory = (int64_t)(p * ps);
     return cached_total_memory;
 #endif
 }
@@ -214,7 +215,7 @@ static int64_t cpu_percent_x10(void) {
         double elapsed = now - prev_cpu_time;
         if (elapsed < 0.4) { clear_cpu_core_pcts(); return -1; } /* no stale per-core */
         if (elapsed > 15.0) {
-            vm_deallocate(mach_task_self_, (vm_address_t)prev_info,
+            vm_deallocate(mach_task_self(), (vm_address_t)prev_info,
                           (vm_size_t)prev_info_count * sizeof(integer_t));
             prev_info = NULL;
             prev_info_count = 0;
@@ -245,7 +246,7 @@ static int64_t cpu_percent_x10(void) {
                 basic_slots[i] = (slot >= 0 && slot < PROBE_MAX_CORES) ? slot : i;
             }
             basic_count = m;
-            vm_deallocate(mach_task_self_, (vm_address_t)basic_raw,
+            vm_deallocate(mach_task_self(), (vm_address_t)basic_raw,
                           (vm_size_t)num_basic_info * sizeof(integer_t));
         } else {
             basic_count = -1;
@@ -314,7 +315,7 @@ static int64_t cpu_percent_x10(void) {
                 else if (cpu_core_kind[i] == PROBE_CORE_E) { e_busy += cb; e_total += ct; }
             }
         }
-        vm_deallocate(mach_task_self_, (vm_address_t)prev_info,
+        vm_deallocate(mach_task_self(), (vm_address_t)prev_info,
                       (vm_size_t)prev_info_count * sizeof(integer_t));
         if (total > 0.0) {
             double pct = busy / total * 1000.0; /* x10 */
@@ -505,7 +506,7 @@ void probe_cpu_on_wake(void) {
     clear_cpu_core_pcts();
 #if defined(__APPLE__)
     if (prev_info) {
-        vm_deallocate(mach_task_self_, (vm_address_t)prev_info,
+        vm_deallocate(mach_task_self(), (vm_address_t)prev_info,
                       (vm_size_t)prev_info_count * sizeof(integer_t));
         prev_info = NULL;
         prev_info_count = 0;

@@ -37,8 +37,10 @@ static const char *phy_name(CWPHYMode mode) {
 
 int64_t apple_wifi_read(const char *name, WifiRadio *radio) {
     *radio = (WifiRadio){0};
+    if (!name || !name[0]) return -1;
     @autoreleasepool {
         NSString *bsd = [NSString stringWithUTF8String:name];
+        if (!bsd) return -1;
         CWInterface *iface = [[CWWiFiClient sharedWiFiClient] interfaceWithName:bsd];
         if (!iface || !iface.powerOn) return -1;
         CWPHYMode phy = iface.activePHYMode;
@@ -70,9 +72,9 @@ void apple_system(Snapshot *s, SampleMask mask) {
         read_sysctl("kern.osproductversion", os, sizeof(os));
         initialized = true;
     }
-    strlcpy(s->model, model, sizeof(s->model));
-    strlcpy(s->chip, chip, sizeof(s->chip));
-    strlcpy(s->os, os, sizeof(s->os));
+    probe_copy_ascii(s->model, sizeof(s->model), model);
+    probe_copy_ascii(s->chip, sizeof(s->chip), chip);
+    probe_copy_ascii(s->os, sizeof(s->os), os);
     if (!(mask & SAMPLE_THERMAL)) return;
     double now = probe_continuous_seconds();
     if (now - last >= POWER_SOURCE_MIN_SECONDS) {
@@ -93,7 +95,7 @@ void apple_system(Snapshot *s, SampleMask mask) {
             CFRelease(adapter);
         }
     }
-    strlcpy(s->power_source, source, sizeof(s->power_source));
+    probe_copy_ascii(s->power_source, sizeof(s->power_source), source);
     s->adapter_rating = rating;
 }
 
@@ -143,13 +145,17 @@ static void network_settings(NSMutableDictionary *result) {
     CFPropertyListRef dns = SCDynamicStoreCopyValue(store, CFSTR("State:/Network/Global/DNS"));
     CFPropertyListRef ip = SCDynamicStoreCopyValue(store, CFSTR("State:/Network/Global/IPv4"));
     if (dns) {
-        if (CFGetTypeID(dns) == CFDictionaryGetTypeID())
-            result[@"global_dns_servers"] = [(NSDictionary *)dns objectForKey:(NSString *)kSCPropNetDNSServerAddresses];
+        if (CFGetTypeID(dns) == CFDictionaryGetTypeID()) {
+            id servers = [(__bridge NSDictionary *)dns objectForKey:(__bridge NSString *)kSCPropNetDNSServerAddresses];
+            if (servers) result[@"global_dns_servers"] = servers;
+        }
         CFRelease(dns);
     }
     if (ip) {
-        if (CFGetTypeID(ip) == CFDictionaryGetTypeID())
-            result[@"ipv4_router"] = [(NSDictionary *)ip objectForKey:(NSString *)kSCPropNetIPv4Router];
+        if (CFGetTypeID(ip) == CFDictionaryGetTypeID()) {
+            id router = [(__bridge NSDictionary *)ip objectForKey:(__bridge NSString *)kSCPropNetIPv4Router];
+            if (router) result[@"ipv4_router"] = router;
+        }
         CFRelease(ip);
     }
     CFRelease(store);
@@ -158,23 +164,28 @@ static void network_settings(NSMutableDictionary *result) {
 char *apple_inventory(SampleMask mask, bool serial) {
     @autoreleasepool {
         NSMutableDictionary *result = [NSMutableDictionary dictionary];
-        result[@"displays"] = display_modes();
+        id displays = display_modes();
+        if (displays) result[@"displays"] = displays;
         /* Counts fileglob objects. Duplicated descriptors may share an object. */
         int files = 0;
         size_t size = sizeof(files);
         if (sysctlbyname("kern.num_files", &files, &size, NULL, 0) == 0 &&
             size == sizeof(files) && files >= 0)
             result[@"open_file_objects"] = @(files);
-        if (mask & SAMPLE_DISK) result[@"other_local_volumes"] = local_volumes();
+        if (mask & SAMPLE_DISK) {
+            id volumes = local_volumes();
+            if (volumes) result[@"other_local_volumes"] = volumes;
+        }
         if (mask & SAMPLE_NET) network_settings(result);
         if (serial) {
             io_service_t platform = IOServiceGetMatchingService(PROBE_IO_MAIN_PORT,
                                             IOServiceMatching("IOPlatformExpertDevice"));
             if (platform) {
                 CFTypeRef value = IORegistryEntryCreateCFProperty(platform,
-                                    CFSTR(kIOPlatformSerialNumberKey), NULL, 0);
+                                    CFSTR(kIOPlatformSerialNumberKey), kCFAllocatorDefault, 0);
                 if (value) {
-                    if (CFGetTypeID(value) == CFStringGetTypeID()) result[@"serial"] = (NSString *)value;
+                    if (CFGetTypeID(value) == CFStringGetTypeID())
+                        result[@"serial"] = (__bridge NSString *)value;
                     CFRelease(value);
                 }
                 IOObjectRelease(platform);
