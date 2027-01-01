@@ -846,12 +846,47 @@ final class DashboardController: ZeroKitPageController {
             guard let r = s?.fan_rpm, let m = s?.fan_max_rpm, m > 0 else { return 0 }
             return Float(max(0, min(1, Double(r) / Double(m))))
         }()
-        drawBar(into: ctx, rect: CGRect(x: rect.minX + 16, y: rect.minY + 44, width: rect.width - 32, height: 7),
-                ratio: ratio, color: pal.accent, clip: clip)
-        let rating = s?.adapter_rating_w.map { " (\($0)W rated)" } ?? ""
-        ctx.drawText("Source: \(s?.power_source ?? "--")\(rating)", xPt: Float(rect.minX + 16), yPt: Float(rect.maxY - 26),
-                     role: .mono, sizePt: 11, ink: ctx.ink(.secondary), maxWidthPt: rect.width - 32,
-                     clipPt: clip, layer: .cards)
+        if rect.height < 150 {
+            drawBar(into: ctx, rect: CGRect(x: rect.minX + 16, y: rect.minY + 44, width: rect.width - 32, height: 7),
+                    ratio: ratio, color: pal.accent, clip: clip)
+            let rating = s?.adapter_rating_w.map { " (\($0)W rated)" } ?? ""
+            ctx.drawText("Source: \(s?.power_source ?? "--")\(rating)", xPt: Float(rect.minX + 16), yPt: Float(rect.maxY - 26),
+                         role: .mono, sizePt: 11, ink: ctx.ink(.secondary), maxWidthPt: rect.width - 32,
+                         clipPt: clip, layer: .cards)
+        } else {
+            let fanPct: String = {
+                guard s?.fan_rpm != nil, let m = s?.fan_max_rpm, m > 0 else { return "--" }
+                return String(format: "%.0f%%", ratio * 100)
+            }()
+            ctx.drawText("Fan Speed", xPt: Float(rect.minX + 16), yPt: Float(rect.minY + 40), role: .regular, sizePt: 12,
+                         ink: ctx.ink(.secondary), clipPt: clip, layer: .cards)
+            ctx.drawLabel(fanPct,
+                          in: CGRect(x: rect.minX + 90, y: rect.minY + 38, width: rect.width - 106, height: 18),
+                          role: .mono, sizePt: 12, ink: ctx.ink(.primary), alignment: .trailing,
+                          clipPt: clip, layer: .cards)
+            drawBar(into: ctx, rect: CGRect(x: rect.minX + 16, y: rect.minY + 62, width: rect.width - 32, height: 7),
+                    ratio: ratio, color: pal.accent, clip: clip)
+
+            let halfW = (rect.width - 44) * 0.5
+            let grid: [(String, String, Int, Int)] = [
+                ("Power Source", s?.power_source ?? "--", 0, 0),
+                ("Adapter Rating", s?.adapter_rating_w.map { "\($0) W" } ?? "--", 1, 0),
+                ("Thermal State", s?.thermal_state ?? "--", 0, 1),
+                ("Low Power Mode", s?.low_power_mode.map { $0 ? "On" : "Off" } ?? "--", 1, 1)
+            ]
+            for (lbl, val, col, row) in grid {
+                let gx = rect.minX + 16 + CGFloat(col) * (halfW + 12)
+                let gy = rect.minY + 82 + CGFloat(row) * 36
+                ctx.drawText(lbl, xPt: Float(gx), yPt: Float(gy), role: .regular, sizePt: 11,
+                             ink: ctx.ink(.secondary), clipPt: clip, layer: .cards)
+                ctx.drawText(val, xPt: Float(gx), yPt: Float(gy + 15), role: .monoMedium, sizePt: 11.5,
+                             ink: ctx.ink(.primary), maxWidthPt: halfW, clipPt: clip, layer: .cards)
+            }
+
+            let foot = "Keep Awake: \(keepAwakeActive ? "Active" : "Off")"
+            ctx.drawText(foot, xPt: Float(rect.minX + 16), yPt: Float(rect.maxY - 22), role: .mono, sizePt: 11,
+                         ink: ctx.ink(.secondary), maxWidthPt: rect.width - 32, clipPt: clip, layer: .cards)
+        }
         return rect.height
     }
 
