@@ -15,6 +15,9 @@ struct DashboardStreamTest {
 
     @MainActor
     static func main() async throws {
+        precondition(MonitorFormat.swap(used: 0, total: 0) == "Swap: Not allocated")
+        precondition(MonitorFormat.swap(used: nil, total: nil) == "Swap: --")
+        precondition(MonitorFormat.swap(used: 0, total: 1024) == "Swap: 0 B / 1.0 KiB")
         let poller = SnapshotPoller()
         defer { poller.stop() }
         let first = try await sample(poller)

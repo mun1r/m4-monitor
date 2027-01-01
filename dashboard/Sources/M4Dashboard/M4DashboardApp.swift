@@ -11,7 +11,7 @@ final class DashboardAppDelegate: NSObject, NSApplicationDelegate {
         setupMainMenu()
 
         let frame = NSRect(x: 0, y: 0, width: 1120, height: 800)
-        let win = ZeroKitWindow(contentRect: frame, title: "m4-monitor")
+        let win = ZeroKitWindow(contentRect: frame, title: "M4 Monitor")
         win.enableUnifiedToolbarChrome(bandHeightPt: 54)
         win.minSize = NSSize(width: 820, height: 580)
 
@@ -34,8 +34,8 @@ final class DashboardAppDelegate: NSObject, NSApplicationDelegate {
         let mainMenu = NSMenu()
 
         let appItem = NSMenuItem()
-        let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "Quit M4Dashboard", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let appMenu = NSMenu(title: "M4 Monitor")
+        appMenu.addItem(withTitle: "Quit M4 Monitor", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         mainMenu.addItem(appItem)
 
@@ -74,6 +74,7 @@ enum M4DashboardEntry {
             exit(0)
         }
 
+        ProcessInfo.processInfo.processName = "M4 Monitor"
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
         let delegate = DashboardAppDelegate()

@@ -127,6 +127,12 @@ struct MonitorSnapshot: Codable, Sendable {
 }
 
 enum MonitorFormat {
+    static func swap(used: Int64?, total: Int64?) -> String {
+        guard let total, total >= 0 else { return "Swap: --" }
+        if total == 0 { return "Swap: Not allocated" }
+        return "Swap: \(bytes(used)) / \(bytes(total))"
+    }
+
     static func bytes(_ v: Int64?) -> String {
         guard let v, v >= 0 else { return "--" }
         let d = Double(v)

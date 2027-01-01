@@ -72,4 +72,7 @@ jobs:
 
       - name: Verify headless ZeroKit invariants
         working-directory: dashboard
-        run: swift run M4Dashboard --agent-inspect --assert-invariants
+        run: |
+          swift run M4Dashboard --agent-inspect --assert-invariants
+          swift run M4Dashboard --agent-inspect --assert-invariants --dark --size 820x580
+          swift run M4Dashboard --agent-inspect --assert-invariants --light --size 820x580 --actions '[{"op":"key","key":"2"}]'
