@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 struct MonitorSnapshot: Codable, Sendable {
@@ -34,8 +35,8 @@ struct MonitorSnapshot: Codable, Sendable {
 
     let network_down_bps: Int64?
     let network_up_bps: Int64?
-    let network_session_down_bytes: Int64?
-    let network_session_up_bytes: Int64?
+    var network_session_down_bytes: Int64?
+    var network_session_up_bytes: Int64?
     let ethernet: NetInterface?
     let wifi: WifiInterface?
 
@@ -126,6 +127,12 @@ struct MonitorSnapshot: Codable, Sendable {
 }
 
 enum MonitorFormat {
+    static func swap(used: Int64?, total: Int64?) -> String {
+        guard let total, total >= 0 else { return "Swap: --" }
+        if total == 0 { return "Swap: Not allocated" }
+        return "Swap: \(bytes(used)) / \(bytes(total))"
+    }
+
     static func bytes(_ v: Int64?) -> String {
         guard let v, v >= 0 else { return "--" }
         let d = Double(v)
@@ -202,11 +209,38 @@ enum MonitorFormat {
     }
 }
 
-/// Polls `m4-monitor --json` off the main thread and keeps 60-sample rolling history rings.
-final class SnapshotPoller: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "io.github.mun1r.m4-dashboard.poller", qos: .utility)
-    private var inFlight = false
+/// Own one CLI session. A paused dashboard leaves its counters and caches intact.
+@MainActor
+final class SnapshotPoller {
+    private var process: Process?
+    private var requestID: UUID?
+    private var input: FileHandle?
+    private var output: FileHandle?
+    private var pending: (@MainActor (Result<MonitorSnapshot, Error>) -> Void)?
+    private var timeout: Task<Void, Never>?
+    private let reader = DispatchQueue(label: "io.github.mun1r.m4-dashboard.reader", qos: .utility)
     private let maxSamples = 60
+    // Preserve completed bytes across a child restart, without estimating
+    // traffic during an outage. Each child reports cumulative values.
+    private struct SessionBytes {
+        var base: Int64 = 0
+        var last: Int64 = 0
+
+        mutating func record(_ bytes: Int64?) -> Int64? {
+            guard let bytes, bytes >= 0 else { return nil }
+            last = base + min(bytes, Int64.max - base)
+            return last
+        }
+    }
+    private var down = SessionBytes()
+    private var up = SessionBytes()
+    private let binary: String?
+    private let deadline: Duration
+
+    init(binary: String? = nil, deadline: Duration = .seconds(8)) {
+        self.binary = binary
+        self.deadline = deadline
+    }
 
     static func resolveBinaryPath() -> String? {
         let fm = FileManager.default
@@ -227,52 +261,116 @@ final class SnapshotPoller: @unchecked Sendable {
         return nil
     }
 
-    func fetch(completion: @escaping @Sendable (Result<MonitorSnapshot, Error>) -> Void) {
-        queue.async { [weak self] in
-            guard let self, !self.inFlight else { return }
-            self.inFlight = true
-            defer { self.inFlight = false }
+    private func failure(_ message: String) -> NSError {
+        NSError(domain: "M4Dashboard", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+    }
 
-            guard let bin = Self.resolveBinaryPath() else {
-                completion(.failure(NSError(
-                    domain: "M4Dashboard",
-                    code: 1,
-                    userInfo: [NSLocalizedDescriptionKey: "m4-monitor binary not found. Run ./install.sh first."]
-                )))
-                return
+    private func launch() throws {
+        guard let bin = binary ?? Self.resolveBinaryPath() else {
+            throw failure("Install m4-monitor or set M4_MONITOR_BIN")
+        }
+        let child = Process()
+        let requests = Pipe(), responses = Pipe()
+        child.executableURL = URL(fileURLWithPath: bin)
+        child.arguments = ["--json-stream", "--on-demand"]
+        child.standardInput = requests
+        child.standardOutput = responses
+        child.standardError = FileHandle.standardError
+        // Keep a closed child pipe from terminating the UI.
+        guard fcntl(requests.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) != -1 else {
+            throw failure("Cannot configure sampler pipe")
+        }
+        try child.run()
+        down.base = down.last
+        up.base = up.last
+        process = child
+        input = requests.fileHandleForWriting
+        output = responses.fileHandleForReading
+    }
+
+    // Only one response can be outstanding, so there is no read-ahead into
+    // the next frame. Decode away from the render thread.
+    nonisolated private static func readFrame(_ output: FileHandle) throws -> MonitorSnapshot {
+        var data = Data()
+        while data.last != 10 {
+            var chunk = [UInt8](repeating: 0, count: 16384)
+            let count = chunk.withUnsafeMutableBytes { bytes in
+                Darwin.read(output.fileDescriptor, bytes.baseAddress, bytes.count)
             }
+            if count < 0 && errno == EINTR { continue }
+            guard count > 0 else {
+                throw NSError(domain: "M4Dashboard", code: 2, userInfo: [
+                    NSLocalizedDescriptionKey: "Sampler exited. Update m4-monitor and retry."
+                ])
+            }
+            data.append(contentsOf: chunk.prefix(count))
+            guard data.count <= 4 * 1024 * 1024 else {
+                throw CocoaError(.fileReadTooLarge)
+            }
+        }
+        return try JSONDecoder().decode(MonitorSnapshot.self, from: data)
+    }
 
-            let proc = Process()
-            let pipe = Pipe()
-            let errPipe = Pipe()
-            proc.executableURL = URL(fileURLWithPath: bin)
-            proc.arguments = ["--json"]
-            proc.standardOutput = pipe
-            proc.standardError = errPipe
-
-            do {
-                try proc.run()
-                let data = pipe.fileHandleForReading.readDataToEndOfFile()
-                let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-                proc.waitUntilExit()
-                guard proc.terminationStatus == 0 else {
-                    let msg = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                    completion(.failure(NSError(
-                        domain: "M4Dashboard",
-                        code: Int(proc.terminationStatus),
-                        userInfo: [NSLocalizedDescriptionKey: (msg?.isEmpty == false ? msg! : "m4-monitor exited with code \(proc.terminationStatus)")]
-                    )))
-                    return
+    func fetch(completion: @escaping @MainActor (Result<MonitorSnapshot, Error>) -> Void) {
+        guard pending == nil else { return }
+        pending = completion
+        do {
+            if process == nil { try launch() }
+            guard process != nil, let output, let input else { throw failure("Sampler unavailable") }
+            try input.write(contentsOf: Data([10]))
+            let id = UUID()
+            requestID = id
+            reader.async { [weak self] in
+                let result = Result { try SnapshotPoller.readFrame(output) }
+                Task { @MainActor [weak self] in
+                    guard let self, self.requestID == id else { return }
+                    self.finish(result)
                 }
-                let decoded = try JSONDecoder().decode(MonitorSnapshot.self, from: data)
-                completion(.success(decoded))
-            } catch {
-                completion(.failure(error))
             }
+            timeout = Task { [weak self, deadline] in
+                do { try await Task.sleep(for: deadline) } catch { return }
+                guard let self, !Task.isCancelled else { return }
+                self.finish(.failure(self.failure("Sampler timeout")))
+            }
+        } catch { finish(.failure(error)) }
+    }
+
+    private func finish(_ result: Result<MonitorSnapshot, Error>) {
+        timeout?.cancel()
+        timeout = nil
+        let callback = pending
+        pending = nil
+        requestID = nil
+        switch result {
+        case .success(var snapshot):
+            snapshot.network_session_down_bytes = down.record(snapshot.network_session_down_bytes)
+            snapshot.network_session_up_bytes = up.record(snapshot.network_session_up_bytes)
+            callback?(.success(snapshot))
+        case .failure:
+            stop()
+            callback?(result)
         }
     }
 
-    func append(_ value: Float, to ring: inout [Float]) {
+    func stop() {
+        timeout?.cancel()
+        timeout = nil
+        pending = nil
+        requestID = nil
+        try? input?.close()
+        if let child = process, child.isRunning {
+            child.terminate()
+            Task {
+                try? await Task.sleep(for: .seconds(1))
+                if child.isRunning { kill(child.processIdentifier, SIGKILL) }
+            }
+        }
+        process = nil
+        input = nil
+        output = nil
+    }
+
+    func append<T>(_ value: T, to ring: inout [T]) {
         ring.append(value)
         if ring.count > maxSamples {
             ring.removeFirst(ring.count - maxSamples)

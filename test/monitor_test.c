@@ -681,6 +681,13 @@ static void test_frame_diff_and_height_fit(void) {
 }
 
 static void test_live_contracts(void) {
+#ifndef __APPLE__
+    assert(probe_linux_whole_disk("sdaa") && probe_linux_whole_disk("xvda"));
+    assert(probe_linux_whole_disk("nvme0n1") && probe_linux_whole_disk("mmcblk0"));
+    assert(!probe_linux_whole_disk("xvda1") && !probe_linux_whole_disk("sdaa10"));
+    assert(!probe_linux_whole_disk("nvme0n1p1") && !probe_linux_whole_disk("mmcblk0p1"));
+    assert(!probe_linux_whole_disk("dm-0") && !probe_linux_whole_disk("loop0"));
+#endif
     assert(arg_action("--tui-no-smart") == CLI_TUI_NO_SMART);
     assert(arg_action("--tui-no-gpu") == CLI_TUI_NO_GPU);
     probe_net_invalidate();

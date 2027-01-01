@@ -432,6 +432,9 @@ static int64_t cpu_percent_x10(void) {
 }
 #endif
 
+#ifndef __APPLE__
+static int64_t linux_swap_total = -1, linux_swap_used = -1;
+#endif
 /* ---- Memory breakdown, bytes, -1 = unavailable ---- */
 
 static int64_t mem_used = -1, mem_app = -1, mem_wired = -1;
@@ -481,9 +484,11 @@ static void memory_refresh(void) {
                           (double)page_size);
     mem_free = (int64_t)((double)stats.free_count * (double)page_size);
 #else
+    linux_swap_total = linux_swap_used = -1;
     FILE *f = fopen("/proc/meminfo", "r");
     if (!f) return;
     long long total_kb = -1, avail_kb = -1, free_kb = -1;
+    long long swap_total = -1, swap_free = -1;
     long long buffers_kb = 0, cached_kb = 0;
     char line[256];
     while (fgets(line, sizeof(line), f)) {
@@ -491,10 +496,16 @@ static void memory_refresh(void) {
         if (sscanf(line, "MemTotal: %lld kB", &v) == 1) total_kb = v;
         else if (sscanf(line, "MemAvailable: %lld kB", &v) == 1) avail_kb = v;
         else if (sscanf(line, "MemFree: %lld kB", &v) == 1) free_kb = v;
+        else if (sscanf(line, "SwapTotal: %lld kB", &v) == 1) swap_total = v;
+        else if (sscanf(line, "SwapFree: %lld kB", &v) == 1) swap_free = v;
         else if (sscanf(line, "Buffers: %lld kB", &v) == 1) buffers_kb = v;
         else if (sscanf(line, "Cached: %lld kB", &v) == 1) cached_kb = v;
     }
     fclose(f);
+    if (swap_free >= 0 && swap_free <= swap_total && swap_total <= INT64_MAX / 1024) {
+        linux_swap_total = swap_total * 1024;
+        linux_swap_used = (swap_total - swap_free) * 1024;
+    }
     if (total_kb <= 0 || avail_kb < 0 || avail_kb > total_kb) return;
     mem_used = (int64_t)(total_kb - avail_kb) * 1024;
     mem_cache = (int64_t)(buffers_kb + cached_kb) * 1024;
@@ -633,7 +644,7 @@ void probe_sample_memory(ProbeMemory *out) {
     out->swap_used = swap_used_bytes;
     out->swap_total = swap_total_bytes;
 #else
-    out->swap_used = -1;
-    out->swap_total = -1;
+    out->swap_used = linux_swap_used;
+    out->swap_total = linux_swap_total;
 #endif
 }

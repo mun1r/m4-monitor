@@ -97,16 +97,25 @@ build/ember: $(AWAKE_SRCS) $(APPLE_OBJ) build/awake_app.o $(HDRS)
 	@mkdir -p build
 	$(CC) $(C_CFLAGS) $(PLATFORM_CFLAGS) $(OPT_CFLAGS) $(CFLAGS) $(AWAKE_SRCS) $(APPLE_OBJ) build/awake_app.o $(MENUBAR_LDFLAGS) $(OPT_LDFLAGS) $(LDFLAGS) -o $@
 
-menubar: build/ember src/menubar/Info.plist.in
+menubar: build/ember src/menubar/Info.plist.in src/menubar/Ember.icns
 	@mkdir -p "build/Ember.app/Contents/MacOS"
+	@mkdir -p "build/Ember.app/Contents/Resources"
+	@cp src/menubar/Ember.icns "build/Ember.app/Contents/Resources/Ember.icns"
 	@cp build/ember "build/Ember.app/Contents/MacOS/ember"
 	@chmod 755 "build/Ember.app/Contents/MacOS/ember"
 	@sed -e 's/@VERSION@/$(AWAKE_VERSION)/g' -e 's/@MIN_MACOS@/$(MACOSX_DEPLOYMENT_TARGET)/g' \
 		src/menubar/Info.plist.in > "build/Ember.app/Contents/Info.plist"
 	@echo "Built build/Ember.app"
 
+.PHONY: test-ember
+test-ember: $(APPLE_OBJ)
+	$(CC) $(OBJC_CFLAGS) $(PLATFORM_CFLAGS) -c test/ember_integration.m -o build/ember_integration.o
+	$(CC) $(C_CFLAGS) $(PLATFORM_CFLAGS) $(AWAKE_SRCS) $(APPLE_OBJ) build/ember_integration.o $(MENUBAR_LDFLAGS) $(OPT_LDFLAGS) -o build/ember_integration
+	./build/ember_integration
+
 install-menubar: menubar
 	@mkdir -p "$(DESTDIR)$(EMBER_APP_DIR)"
+	@test ! -L "$(DESTDIR)$(EMBER_APP_DIR)/Ember.app" || { echo "Refusing Ember.app symlink" >&2; exit 1; }
 	@if [ -e "$(DESTDIR)$(EMBER_APP_DIR)/Ember.app" ]; then \
 		bid="$$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$(DESTDIR)$(EMBER_APP_DIR)/Ember.app/Contents/Info.plist" 2>/dev/null || true)"; \
 		if [ "$$bid" != "io.github.mun1r.ember" ]; then \
@@ -114,13 +123,19 @@ install-menubar: menubar
 			exit 1; \
 		fi; \
 	fi
-	@rm -rf "$(DESTDIR)$(EMBER_APP_DIR)/.Ember.app.tmp.$$$$"
-	@cp -R "build/Ember.app" "$(DESTDIR)$(EMBER_APP_DIR)/.Ember.app.tmp.$$$$" && \
-		rm -rf "$(DESTDIR)$(EMBER_APP_DIR)/Ember.app" && \
-		mv -f "$(DESTDIR)$(EMBER_APP_DIR)/.Ember.app.tmp.$$$$" "$(DESTDIR)$(EMBER_APP_DIR)/Ember.app"
+	@set -e; dir="$(DESTDIR)$(EMBER_APP_DIR)"; target="$$dir/Ember.app"; \
+		stage=$$(mktemp -d "$$dir/.Ember.XXXXXXXX"); \
+		cp -R build/Ember.app "$$stage/new"; \
+		if [ -e "$$target" ]; then mv "$$target" "$$stage/old"; fi; \
+		if ! mv "$$stage/new" "$$target"; then \
+			echo "Installation failed. Restoring from $$stage" >&2; \
+			if [ -d "$$stage/old" ]; then mv "$$stage/old" "$$target"; fi; exit 1; \
+		fi; \
+		rm -rf "$$stage"
 	@echo "Installed $(DESTDIR)$(EMBER_APP_DIR)/Ember.app"
 
 uninstall-menubar:
+	@test ! -L "$(DESTDIR)$(EMBER_APP_DIR)/Ember.app" || { echo "Refusing Ember.app symlink" >&2; exit 1; }
 	@if [ -e "$(DESTDIR)$(EMBER_APP_DIR)/Ember.app" ]; then \
 		bid="$$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$(DESTDIR)$(EMBER_APP_DIR)/Ember.app/Contents/Info.plist" 2>/dev/null || true)"; \
 		if [ "$$bid" != "io.github.mun1r.ember" ]; then \

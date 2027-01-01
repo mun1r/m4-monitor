@@ -623,16 +623,19 @@ static int smart_refresh_inner(void) {
 }
 
 #else
-static int is_whole_disk(const char *name) {
+int probe_linux_whole_disk(const char *name) {
     size_t len = strlen(name);
     if (strncmp(name, "nvme", 4) == 0) {
         /* nvme0n1 yes, nvme0n1p1 no */
         return strchr(name, 'p') == NULL && len > 6;
     }
     if (strncmp(name, "mmcblk", 6) == 0) return strchr(name, 'p') == NULL;
-    if ((strncmp(name, "sd", 2) == 0 || strncmp(name, "vd", 2) == 0 ||
-         strncmp(name, "hd", 2) == 0) && len == 3)
-        return name[2] >= 'a' && name[2] <= 'z';
+    const char *suffix = NULL;
+    if (!strncmp(name, "xvd", 3)) suffix = name + 3;
+    else if (!strncmp(name, "sd", 2) || !strncmp(name, "vd", 2) ||
+             !strncmp(name, "hd", 2)) suffix = name + 2;
+    if (suffix && *suffix)
+        return strspn(suffix, "abcdefghijklmnopqrstuvwxyz") == strlen(suffix);
     return 0;
 }
 static int disk_refresh(void) {
@@ -653,7 +656,7 @@ static int disk_refresh(void) {
         int got = sscanf(line, "%u %u %63s %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu",
             &major, &minor, name,
             &v[0],&v[1],&v[2],&v[3],&v[4],&v[5],&v[6],&v[7],&v[8],&v[9],&v[10]);
-        if (got < 10 || !is_whole_disk(name) || n >= PROBE_MAX_ENTS) continue;
+        if (got < 10 || !probe_linux_whole_disk(name) || n >= PROBE_MAX_ENTS) continue;
         samples[n].id = probe_hash_name(name);
         samples[n].in = v[2] * 512ULL;  /* sectors read */
         samples[n].out = v[6] * 512ULL; /* sectors written */

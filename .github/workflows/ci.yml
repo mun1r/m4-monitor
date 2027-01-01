@@ -2,64 +2,63 @@ name: CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
   pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-and-test:
-    name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.os == 'macos-15' && 'macOS arm64' || 'Linux x64' }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: Linux x64
-            os: ubuntu-latest
-          - name: macOS arm64
-            os: macos-15
-
+        os: [ubuntu-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - name: Run ASan/UBSan tests, build with LTO, and install
-        shell: bash
+      - name: Build, install and test CLI
         run: |
-          M4_MONITOR_PREFIX="$RUNNER_TEMP/bin" EMBER_APP_DIR="$RUNNER_TEMP/Applications" ./install.sh
+          export M4_MONITOR_PREFIX="$RUNNER_TEMP/bin" EMBER_APP_DIR="$RUNNER_TEMP/Applications"
+          ./install.sh
+          cli="$M4_MONITOR_PREFIX/m4-monitor"
+          python3 test/stream_test.py "$cli"
+          "$cli" --version
+          "$cli" --json | python3 -m json.tool >/dev/null
+          "$cli" --json --tui-min | python3 -m json.tool >/dev/null
+          if "$cli" --snapshot --compact 2>/dev/null; then exit 1; fi
 
-      - name: Smoke test CLI
-        shell: bash
-        run: |
-          "$RUNNER_TEMP/bin/m4-monitor" --version
-          "$RUNNER_TEMP/bin/m4-monitor" --json | python3 -m json.tool >/dev/null
-          "$RUNNER_TEMP/bin/m4-monitor" --json --tui-min | python3 -m json.tool >/dev/null
-          if "$RUNNER_TEMP/bin/m4-monitor" --snapshot --compact 2>/dev/null; then
-            echo "ERROR: --snapshot --compact should have failed" >&2
-            exit 1
-          fi
-
-      - name: Smoke test Ember menu bar app (macOS)
+      - name: Verify installed Ember bundle
         if: runner.os == 'macOS'
-        shell: bash
         run: |
-          "$RUNNER_TEMP/Applications/Ember.app/Contents/MacOS/ember" --version
-          "$RUNNER_TEMP/Applications/Ember.app/Contents/MacOS/ember" --help >/dev/null
-          plutil -lint "$RUNNER_TEMP/Applications/Ember.app/Contents/Info.plist"
+          make test-ember
+          bundle="$RUNNER_TEMP/Applications/Ember.app/Contents"
+          "$bundle/MacOS/ember" --version
+          "$bundle/MacOS/ember" --help >/dev/null
+          plutil -lint "$bundle/Info.plist"
+          icon=$(plutil -extract CFBundleIconFile raw "$bundle/Info.plist")
+          iconutil -c iconset "$bundle/Resources/$icon" -o "$RUNNER_TEMP/Ember.iconset"
+          test -s "$RUNNER_TEMP/Ember.iconset/icon_512x512@2x.png"
 
   dashboard-macos:
     name: macOS dashboard (ZeroKit)
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Show Xcode & Swift version
+      - uses: actions/checkout@v6
+      - name: Test Nadi sampler and ZeroKit layouts
         run: |
-          xcodebuild -version
-          swift --version
-
-      - name: Build ZeroKit dashboard
-        working-directory: dashboard
-        run: swift build
-
-      - name: Verify headless ZeroKit invariants
-        working-directory: dashboard
-        run: swift run M4Dashboard --agent-inspect --assert-invariants
+          make all
+          swiftc -swift-version 6 dashboard/Sources/M4Dashboard/SnapshotClient.swift test/dashboard_stream.swift -o build/dashboard-test
+          M4_MONITOR_BIN="$PWD/build/m4-monitor" build/dashboard-test
+          cd dashboard
+          swift build
+          inspect() { swift run --skip-build M4Dashboard --agent-inspect --assert-invariants "$@"; }
+          inspect
+          inspect --dark --size 820x580
+          inspect --light --size 820x580 --actions '[{"op":"key","key":"2"}]'
