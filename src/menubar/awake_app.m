@@ -604,6 +604,7 @@ static dispatch_source_t make_terminate_signal_source(int sig) {
     }
     [workspace openApplicationAtURL:url configuration:[NSWorkspaceOpenConfiguration configuration]
                   completionHandler:^(NSRunningApplication *app, NSError *error) {
+        (void)app;
         if (error) [self showLaunchError:error.localizedDescription];
     }];
 }
@@ -620,6 +621,7 @@ static dispatch_source_t make_terminate_signal_source(int sig) {
     [workspace openURLs:@[cli] withApplicationAtURL:terminal
           configuration:[NSWorkspaceOpenConfiguration configuration]
       completionHandler:^(NSRunningApplication *app, NSError *error) {
+        (void)app;
         if (error) [self showLaunchError:error.localizedDescription];
     }];
 }
