@@ -47,9 +47,14 @@ jobs:
 
   dashboard-macos:
     name: macOS dashboard (ZeroKit)
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
+
+      - name: Show Xcode & Swift version
+        run: |
+          xcodebuild -version
+          swift --version
 
       - name: Build ZeroKit dashboard
         working-directory: dashboard
