@@ -1,4 +1,4 @@
-# M4Dashboard (ZeroKit)
+# Nadi (ZeroKit)
 
 Standalone macOS full-window system monitor dashboard built with [ZeroKit](https://github.com/OskarGroth/ZeroKit) (Swift 6 + Metal, macOS 14+).
 

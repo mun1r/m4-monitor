@@ -117,7 +117,7 @@ final class DashboardController: ZeroKitPageController {
             let ret = IOPMAssertionCreateWithName(
                 kIOPMAssertionTypePreventUserIdleSystemSleep as CFString,
                 IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                "M4 Monitor keeping Mac awake" as CFString,
+                "Nadi keeping Mac awake" as CFString,
                 &newID
             )
             if ret == kIOReturnSuccess && newID != Self.nullAssertionID {
@@ -300,7 +300,7 @@ final class DashboardController: ZeroKitPageController {
 
         // Left: title & hardware subtitle (shifted right of macOS traffic lights)
         let titleX: Float = 84
-        ctx.drawText("M4 Monitor", xPt: titleX, yPt: 18, role: .semibold, sizePt: 15,
+        ctx.drawText("Nadi", xPt: titleX, yPt: 18, role: .semibold, sizePt: 15,
                      ink: ctx.ink(.primary), layer: .glassChrome)
 
         let subtitle: String
