@@ -44,3 +44,17 @@ jobs:
           "$RUNNER_TEMP/Applications/Ember.app/Contents/MacOS/ember" --version
           "$RUNNER_TEMP/Applications/Ember.app/Contents/MacOS/ember" --help >/dev/null
           plutil -lint "$RUNNER_TEMP/Applications/Ember.app/Contents/Info.plist"
+
+  dashboard-macos:
+    name: macOS dashboard (ZeroKit)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build ZeroKit dashboard
+        working-directory: dashboard
+        run: swift build
+
+      - name: Verify headless ZeroKit invariants
+        working-directory: dashboard
+        run: swift run M4Dashboard --agent-inspect --assert-invariants
