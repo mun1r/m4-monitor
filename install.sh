@@ -21,4 +21,7 @@ if [ "$(uname -s)" = "Darwin" ]; then
     make CC="$CC" menubar
     "./build/Ember.app/Contents/MacOS/ember" --version
     make CC="$CC" EMBER_APP_DIR="$EMBER_APP_DIR" install-menubar
+    if [ "${INSTALL_NADI:-1}" = 1 ]; then
+        make CC="$CC" NADI_APP_DIR="${NADI_APP_DIR:-$EMBER_APP_DIR}" install-nadi
+    fi
 fi

@@ -79,6 +79,23 @@ all: build/m4-monitor
 
 ifeq ($(UNAME_S),Darwin)
 EMBER_APP_DIR ?= $(HOME)/Applications
+NADI_APP_DIR ?= $(HOME)/Applications
+.PHONY: nadi install-nadi uninstall-nadi
+# Keep the bundled helper portable across Macs, independent of local CLI tuning.
+build/nadi-sampler: $(APP_SRCS) $(APPLE_SRC) $(HDRS) Makefile
+	@mkdir -p build
+	$(CC) $(OBJC_CFLAGS) -mmacosx-version-min=14.0 -O2 -c $(APPLE_SRC) -o build/nadi-apple.o
+	$(CC) $(C_CFLAGS) -mmacosx-version-min=14.0 -O2 $(APP_SRCS) build/nadi-apple.o $(filter-out -mmacosx-version-min=%,$(PLATFORM_LDFLAGS)) -o $@
+
+nadi: build/nadi-sampler
+	@sh dashboard/bundle.sh build build "$(AWAKE_VERSION)"
+
+install-nadi: nadi
+	@sh dashboard/bundle.sh install "$(DESTDIR)$(NADI_APP_DIR)"
+
+uninstall-nadi:
+	@sh dashboard/bundle.sh uninstall "$(DESTDIR)$(NADI_APP_DIR)"
+
 MENUBAR_LDFLAGS := $(PLATFORM_LDFLAGS) -framework AppKit
 
 build/apple.o: $(APPLE_SRC) $(HDRS)

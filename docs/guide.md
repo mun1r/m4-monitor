@@ -4,7 +4,7 @@
 
 On macOS, install Xcode Command Line Tools. On Linux, use Make and a C11 compiler with sanitizer and LTO support, such as GCC.
 
-Run `./install.sh` from the repository root. It runs the tests with AddressSanitizer and UndefinedBehaviorSanitizer, builds the optimized binary, checks its version and installs it in `~/.local/bin`. Add that directory to your PATH or use the full path. On macOS, `./install.sh` also builds and installs `Ember.app` in `~/Applications` (set `EMBER_APP_DIR` to override). Run `./uninstall.sh` to remove the binary (and `Ember.app` on macOS). Set `M4_MONITOR_PREFIX` to the same custom binary directory for both scripts.
+Run `./install.sh` from the repository root. It runs the tests with AddressSanitizer and UndefinedBehaviorSanitizer, builds the optimized binary, checks its version and installs it in `~/.local/bin`. Add that directory to your PATH or use the full path. On macOS, `./install.sh` also builds and installs `Ember.app` and `Nadi.app` (macOS 14+, Swift 6, network access to fetch ZeroKit) in `~/Applications` (set `EMBER_APP_DIR` to override both or `NADI_APP_DIR` for Nadi alone, or use `INSTALL_NADI=0` to skip Nadi). Run `./uninstall.sh` to remove the binary (and both apps on macOS). Set `M4_MONITOR_PREFIX` to the same custom binary directory for both scripts.
 
 For local development, use `make test`, then `make` and `./build/m4-monitor`. Run `make clean` to remove build artifacts.
 
