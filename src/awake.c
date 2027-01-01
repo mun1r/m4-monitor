@@ -212,7 +212,7 @@ int64_t awake_parse_duration_s(const char *raw) {
 void awake_format_status_line(const AwakeState *st, int64_t now_ms, char *buf, size_t cap) {
     if (!buf || cap == 0) return;
     if (!st || !st->active) {
-        snprintf(buf, cap, "Keep Awake: Off");
+        snprintf(buf, cap, "Ember: Off");
         return;
     }
     const char *label = awake_mode_label(st->mode);
@@ -251,58 +251,47 @@ void awake_format_metrics(const Snapshot *snap, AwakeMetricsSummary *out) {
     if (!out) return;
     memset(out, 0, sizeof(*out));
     if (!snap) {
-        snprintf(out->cpu_line, sizeof(out->cpu_line), "CPU: --");
-        snprintf(out->mem_line, sizeof(out->mem_line), "Memory: --");
-        snprintf(out->thermal_line, sizeof(out->thermal_line), "Thermal: --");
+        snprintf(out->line1, sizeof(out->line1), "CPU -- \xc2\xb7 RAM --");
+        snprintf(out->line2, sizeof(out->line2), "Thermal --");
         snprintf(out->bar_compact, sizeof(out->bar_compact), "CPU -- \xc2\xb7 --");
         return;
     }
 
     char cpu_buf[24], used_buf[32], total_buf[32];
     format_percent_x10(snap->cpu_x10, cpu_buf, sizeof(cpu_buf));
-    if (snap->p_cores > 0 && snap->e_cores > 0 && snap->cpu_p_x10 >= 0 && snap->cpu_e_x10 >= 0) {
-        char p_buf[24], e_buf[24];
-        format_percent_x10(snap->cpu_p_x10, p_buf, sizeof(p_buf));
-        format_percent_x10(snap->cpu_e_x10, e_buf, sizeof(e_buf));
-        snprintf(out->cpu_line, sizeof(out->cpu_line),
-                 "CPU: %s  (P %s \xc2\xb7 E %s)", cpu_buf, p_buf, e_buf);
-    } else {
-        snprintf(out->cpu_line, sizeof(out->cpu_line), "CPU: %s", cpu_buf);
-    }
-
     if (snap->mem_used >= 0 && snap->total_memory >= 0) {
         format_bytes(snap->mem_used, used_buf, sizeof(used_buf));
         format_bytes(snap->total_memory, total_buf, sizeof(total_buf));
         if (snap->memory_pressure == 1 || snap->memory_pressure == 2 || snap->memory_pressure == 4) {
-            snprintf(out->mem_line, sizeof(out->mem_line), "Memory: %s / %s (%s)",
-                     used_buf, total_buf, format_memory_pressure(snap->memory_pressure));
+            snprintf(out->line1, sizeof(out->line1), "CPU %s \xc2\xb7 RAM %s / %s (%s)",
+                     cpu_buf, used_buf, total_buf, format_memory_pressure(snap->memory_pressure));
         } else {
-            snprintf(out->mem_line, sizeof(out->mem_line), "Memory: %s / %s",
-                     used_buf, total_buf);
+            snprintf(out->line1, sizeof(out->line1), "CPU %s \xc2\xb7 RAM %s / %s",
+                     cpu_buf, used_buf, total_buf);
         }
     } else {
-        snprintf(out->mem_line, sizeof(out->mem_line), "Memory: --");
+        snprintf(out->line1, sizeof(out->line1), "CPU %s \xc2\xb7 RAM --", cpu_buf);
     }
 
-    int off = snprintf(out->thermal_line, sizeof(out->thermal_line),
-                       "Thermal: %s", format_thermal_state(snap->thermal_state));
-    if (off > 0 && (size_t)off < sizeof(out->thermal_line) && snap->fan.rpm >= 0) {
-        int n = snprintf(out->thermal_line + off, sizeof(out->thermal_line) - (size_t)off,
-                         "  \xc2\xb7  Fan: %" PRId64 " RPM", snap->fan.rpm);
+    int off = snprintf(out->line2, sizeof(out->line2),
+                       "Thermal %s", format_thermal_state(snap->thermal_state));
+    if (off > 0 && (size_t)off < sizeof(out->line2) && snap->fan.rpm >= 0) {
+        int n = snprintf(out->line2 + off, sizeof(out->line2) - (size_t)off,
+                         " \xc2\xb7 Fan %" PRId64 " RPM", snap->fan.rpm);
         if (n > 0) off += n;
     }
-    if (off > 0 && (size_t)off < sizeof(out->thermal_line) && snap->low_power_mode == 1) {
-        snprintf(out->thermal_line + off, sizeof(out->thermal_line) - (size_t)off,
-                 "  \xc2\xb7  Low Power");
+    if (off > 0 && (size_t)off < sizeof(out->line2) && snap->low_power_mode == 1) {
+        int n = snprintf(out->line2 + off, sizeof(out->line2) - (size_t)off,
+                         " \xc2\xb7 Low Power");
+        if (n > 0) off += n;
     }
-
-    if (snap->power_source[0] != '\0') {
+    if (off > 0 && (size_t)off < sizeof(out->line2) && snap->power_source[0] != '\0') {
         if (snap->adapter_rating > 0) {
-            snprintf(out->power_line, sizeof(out->power_line),
-                     "Power: %s (%" PRId64 "W)", snap->power_source, snap->adapter_rating);
+            snprintf(out->line2 + off, sizeof(out->line2) - (size_t)off,
+                     " \xc2\xb7 %s (%" PRId64 "W)", snap->power_source, snap->adapter_rating);
         } else {
-            snprintf(out->power_line, sizeof(out->power_line),
-                     "Power: %s", snap->power_source);
+            snprintf(out->line2 + off, sizeof(out->line2) - (size_t)off,
+                     " \xc2\xb7 %s", snap->power_source);
         }
     }
 

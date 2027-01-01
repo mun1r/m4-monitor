@@ -23,10 +23,8 @@ typedef struct {
 } AwakeState;
 
 typedef struct {
-    char cpu_line[128];
-    char mem_line[128];
-    char thermal_line[128];
-    char power_line[128];
+    char line1[128];
+    char line2[128];
     char bar_compact[64];
 } AwakeMetricsSummary;
 

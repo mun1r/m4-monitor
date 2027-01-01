@@ -78,7 +78,7 @@ AWAKE_VERSION := $(shell awk '$$2 == "M4_MONITOR_VERSION" { gsub(/"/, "", $$3); 
 all: build/m4-monitor
 
 ifeq ($(UNAME_S),Darwin)
-AWAKE_APP_DIR ?= $(HOME)/Applications
+EMBER_APP_DIR ?= $(HOME)/Applications
 MENUBAR_LDFLAGS := $(PLATFORM_LDFLAGS) -framework AppKit
 
 build/apple.o: $(APPLE_SRC) $(HDRS)
@@ -93,39 +93,39 @@ build/awake_app.o: src/menubar/awake_app.m $(HDRS)
 	@mkdir -p build
 	$(CC) $(OBJC_CFLAGS) $(PLATFORM_CFLAGS) $(OPT_OBJC_CFLAGS) $(CFLAGS) -c src/menubar/awake_app.m -o $@
 
-build/m4-awake: $(AWAKE_SRCS) $(APPLE_OBJ) build/awake_app.o $(HDRS)
+build/ember: $(AWAKE_SRCS) $(APPLE_OBJ) build/awake_app.o $(HDRS)
 	@mkdir -p build
 	$(CC) $(C_CFLAGS) $(PLATFORM_CFLAGS) $(OPT_CFLAGS) $(CFLAGS) $(AWAKE_SRCS) $(APPLE_OBJ) build/awake_app.o $(MENUBAR_LDFLAGS) $(OPT_LDFLAGS) $(LDFLAGS) -o $@
 
-menubar: build/m4-awake src/menubar/Info.plist.in
-	@mkdir -p "build/M4 Awake.app/Contents/MacOS"
-	@cp build/m4-awake "build/M4 Awake.app/Contents/MacOS/m4-awake"
-	@chmod 755 "build/M4 Awake.app/Contents/MacOS/m4-awake"
+menubar: build/ember src/menubar/Info.plist.in
+	@mkdir -p "build/Ember.app/Contents/MacOS"
+	@cp build/ember "build/Ember.app/Contents/MacOS/ember"
+	@chmod 755 "build/Ember.app/Contents/MacOS/ember"
 	@sed -e 's/@VERSION@/$(AWAKE_VERSION)/g' -e 's/@MIN_MACOS@/$(MACOSX_DEPLOYMENT_TARGET)/g' \
-		src/menubar/Info.plist.in > "build/M4 Awake.app/Contents/Info.plist"
-	@echo "Built build/M4 Awake.app"
+		src/menubar/Info.plist.in > "build/Ember.app/Contents/Info.plist"
+	@echo "Built build/Ember.app"
 
 install-menubar: menubar
-	@mkdir -p "$(DESTDIR)$(AWAKE_APP_DIR)"
-	@rm -rf "$(DESTDIR)$(AWAKE_APP_DIR)/.M4 Awake.app.tmp.$$$$"
-	@cp -R "build/M4 Awake.app" "$(DESTDIR)$(AWAKE_APP_DIR)/.M4 Awake.app.tmp.$$$$" && \
-		rm -rf "$(DESTDIR)$(AWAKE_APP_DIR)/M4 Awake.app" && \
-		mv -f "$(DESTDIR)$(AWAKE_APP_DIR)/.M4 Awake.app.tmp.$$$$" "$(DESTDIR)$(AWAKE_APP_DIR)/M4 Awake.app"
-	@echo "Installed $(DESTDIR)$(AWAKE_APP_DIR)/M4 Awake.app"
+	@mkdir -p "$(DESTDIR)$(EMBER_APP_DIR)"
+	@rm -rf "$(DESTDIR)$(EMBER_APP_DIR)/.Ember.app.tmp.$$$$"
+	@cp -R "build/Ember.app" "$(DESTDIR)$(EMBER_APP_DIR)/.Ember.app.tmp.$$$$" && \
+		rm -rf "$(DESTDIR)$(EMBER_APP_DIR)/Ember.app" && \
+		mv -f "$(DESTDIR)$(EMBER_APP_DIR)/.Ember.app.tmp.$$$$" "$(DESTDIR)$(EMBER_APP_DIR)/Ember.app"
+	@echo "Installed $(DESTDIR)$(EMBER_APP_DIR)/Ember.app"
 
 uninstall-menubar:
-	@rm -rf "$(DESTDIR)$(AWAKE_APP_DIR)/M4 Awake.app" && echo "Removed $(DESTDIR)$(AWAKE_APP_DIR)/M4 Awake.app"
+	@rm -rf "$(DESTDIR)$(EMBER_APP_DIR)/Ember.app" && echo "Removed $(DESTDIR)$(EMBER_APP_DIR)/Ember.app"
 else
 menubar:
-	@echo "M4 Awake.app is macOS-only (AppKit/IOKit)." >&2
+	@echo "Ember.app is macOS-only (AppKit/IOKit)." >&2
 	@exit 1
 
 install-menubar:
-	@echo "M4 Awake.app is macOS-only (AppKit/IOKit)." >&2
+	@echo "Ember.app is macOS-only (AppKit/IOKit)." >&2
 	@exit 1
 
 uninstall-menubar:
-	@echo "M4 Awake.app is macOS-only (nothing to remove)."
+	@echo "Ember.app is macOS-only (nothing to remove)."
 endif
 
 build/m4-monitor: $(APP_SRCS) $(APPLE_OBJ) $(HDRS)

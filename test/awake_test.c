@@ -115,7 +115,7 @@ static void test_awake_formatters(void) {
     AwakeState st;
     awake_init(&st, AWAKE_MODE_SYSTEM);
     awake_format_status_line(&st, 0, buf, sizeof(buf));
-    assert(strcmp(buf, "Keep Awake: Off") == 0);
+    assert(strcmp(buf, "Ember: Off") == 0);
 
     awake_start(&st, AWAKE_MODE_DISPLAY, 0, 1000);
     awake_format_status_line(&st, 5000, buf, sizeof(buf));
@@ -146,26 +146,18 @@ static void test_awake_formatters(void) {
 static void test_awake_metrics_summary(void) {
     AwakeMetricsSummary out;
     awake_format_metrics(NULL, &out);
-    assert(strcmp(out.cpu_line, "CPU: --") == 0);
-    assert(strcmp(out.mem_line, "Memory: --") == 0);
-    assert(strcmp(out.thermal_line, "Thermal: --") == 0);
-    assert(strcmp(out.power_line, "") == 0);
+    assert(strcmp(out.line1, "CPU -- \xc2\xb7 RAM --") == 0);
+    assert(strcmp(out.line2, "Thermal --") == 0);
     assert(strcmp(out.bar_compact, "CPU -- \xc2\xb7 --") == 0);
 
     Snapshot empty = snapshot_empty();
     awake_format_metrics(&empty, &out);
-    assert(strcmp(out.cpu_line, "CPU: --") == 0);
-    assert(strcmp(out.mem_line, "Memory: --") == 0);
-    assert(strcmp(out.thermal_line, "Thermal: --") == 0);
-    assert(strcmp(out.power_line, "") == 0);
+    assert(strcmp(out.line1, "CPU -- \xc2\xb7 RAM --") == 0);
+    assert(strcmp(out.line2, "Thermal --") == 0);
     assert(strcmp(out.bar_compact, "CPU -- \xc2\xb7 --") == 0);
 
     Snapshot full = snapshot_empty();
     full.cpu_x10 = 144;
-    full.p_cores = 4;
-    full.e_cores = 6;
-    full.cpu_p_x10 = 225;
-    full.cpu_e_x10 = 81;
     full.mem_used = 10093173145LL;
     full.total_memory = 17179869184LL;
     full.memory_pressure = 1;
@@ -176,10 +168,8 @@ static void test_awake_metrics_summary(void) {
     full.adapter_rating = 65;
 
     awake_format_metrics(&full, &out);
-    assert(strcmp(out.cpu_line, "CPU: 14.4%  (P 22.5% \xc2\xb7 E 8.1%)") == 0);
-    assert(strcmp(out.mem_line, "Memory: 9.4 GiB / 16.0 GiB (Normal)") == 0);
-    assert(strcmp(out.thermal_line, "Thermal: Nominal  \xc2\xb7  Fan: 1200 RPM  \xc2\xb7  Low Power") == 0);
-    assert(strcmp(out.power_line, "Power: AC Power (65W)") == 0);
+    assert(strcmp(out.line1, "CPU 14.4% \xc2\xb7 RAM 9.4 GiB / 16.0 GiB (Normal)") == 0);
+    assert(strcmp(out.line2, "Thermal Nominal \xc2\xb7 Fan 1200 RPM \xc2\xb7 Low Power \xc2\xb7 AC Power (65W)") == 0);
     assert(strcmp(out.bar_compact, "CPU 14% \xc2\xb7 9.4 GiB") == 0);
 }
 

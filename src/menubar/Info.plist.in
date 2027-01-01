@@ -3,13 +3,13 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleIdentifier</key>
-	<string>io.github.mun1r.m4-awake</string>
+	<string>io.github.mun1r.ember</string>
 	<key>CFBundleName</key>
-	<string>M4 Awake</string>
+	<string>Ember</string>
 	<key>CFBundleDisplayName</key>
-	<string>M4 Awake</string>
+	<string>Ember</string>
 	<key>CFBundleExecutable</key>
-	<string>m4-awake</string>
+	<string>ember</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

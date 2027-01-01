@@ -12,9 +12,9 @@ else
 fi
 
 if [ "$(uname -s)" = "Darwin" ]; then
-    AWAKE_APP="${M4_AWAKE_APP_DIR:-$HOME/Applications}/M4 Awake.app"
-    if [ -e "$AWAKE_APP" ]; then
-        rm -rf "$AWAKE_APP"
-        echo "Removed $AWAKE_APP"
+    EMBER_APP="${EMBER_APP_DIR:-$HOME/Applications}/Ember.app"
+    if [ -e "$EMBER_APP" ]; then
+        rm -rf "$EMBER_APP"
+        echo "Removed $EMBER_APP"
     fi
 fi

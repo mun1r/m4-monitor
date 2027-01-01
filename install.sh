@@ -17,8 +17,8 @@ make CC="$CC" all
 make CC="$CC" PREFIX="$PREFIX" install
 
 if [ "$(uname -s)" = "Darwin" ]; then
-    AWAKE_APP_DIR="${M4_AWAKE_APP_DIR:-$HOME/Applications}"
+    EMBER_APP_DIR="${EMBER_APP_DIR:-$HOME/Applications}"
     make CC="$CC" menubar
-    "./build/M4 Awake.app/Contents/MacOS/m4-awake" --version
-    make CC="$CC" AWAKE_APP_DIR="$AWAKE_APP_DIR" install-menubar
+    "./build/Ember.app/Contents/MacOS/ember" --version
+    make CC="$CC" EMBER_APP_DIR="$EMBER_APP_DIR" install-menubar
 fi

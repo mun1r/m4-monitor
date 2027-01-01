@@ -61,18 +61,15 @@ Only `--snapshot --serial` or `--json --serial` requests the platform serial num
 
 ## Keep Awake menu bar app (macOS)
 
-On macOS, `./install.sh` (or `make menubar && make install-menubar`) builds and installs the standalone **M4 Awake** menu bar app (`M4 Awake.app`, no Dock icon) into `~/Applications`. Override the directory with `M4_AWAKE_APP_DIR`.
+On macOS, `./install.sh` (or `make menubar && make install-menubar`) builds and installs **Ember** (`Ember.app`, no Dock icon) into `~/Applications`. Override the directory with `EMBER_APP_DIR`.
 
-Launch it from Finder, Spotlight, or the shell:
+Launch it from the shell (or Finder/Spotlight once indexed):
 
 ```sh
-open -a "M4 Awake"
+open "$HOME/Applications/Ember.app"
 ```
 
-- **Sleep modes.** Uses public IOKit power assertions (`IOPMAssertionCreateWithName`):
-  - **Keep System Awake (Allow Display Sleep)** — `PreventUserIdleSystemSleep`
-  - **Keep Display & System Awake** — `PreventUserIdleDisplaySleep`
-- **Timers and custom durations.** Pick Indefinite, 15m, 30m, 1h, 2h, 5h, or enter a custom duration (`45m`, `1h 30m`, `2.5h`, `1d 2h`, `1:30`, `90s`, or bare minutes like `90`, up to 7 days). Timed sessions release the assertion automatically on expiry.
-- **System summary.** The dropdown displays live CPU (with P/E averages when available), memory and pressure, thermal state, fan RPM, Low Power Mode, and power source/adapter rating. Toggle **Show Countdown in Menu Bar** and **Show Metrics in Menu Bar** to customize the menu bar title.
+- **Indicator (Apple HIG).** Template SF Symbol with `appearsDisabled`: dimmed outline (`cup.and.saucer`) when Off, solid filled cup (`cup.and.saucer.fill`) when keeping the system awake, solid sun (`sun.max.fill`) when also keeping the display awake.
+- **Compact menu.** Left- or right-click opens the same menu: status header, **Turn Keep Awake On/Off** (`⌘K`), **Duration ▸** (`Indefinite`, `15m`, `30m`, `1h`, `2h`, `5h`, `Custom…`), **Keep Display Awake** toggle, a 2-line system summary (CPU/RAM and Thermal/Fan/Power, sampled off the main thread), **Menu Bar ▸** (`Show Countdown`, `Show Metrics`), and **Quit Ember** (`⌘Q`).
 - **Idle behavior.** No repeating timer runs while inactive with menu closed and bar metrics off. The bundled binary supports `--help` and `--version` without opening AppKit.
 
