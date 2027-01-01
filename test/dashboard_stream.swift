@@ -3,10 +3,13 @@ import Foundation
 @main
 struct DashboardStreamTest {
     @MainActor
-    static func sample(_ poller: SnapshotPoller) async throws -> MonitorSnapshot {
+    static func sample(_ poller: SnapshotPoller, checkOverlap: Bool = true) async throws -> MonitorSnapshot {
         try await withCheckedThrowingContinuation { continuation in
             poller.fetch { continuation.resume(with: $0) }
-            poller.fetch { _ in fatalError("Overlapping request was queued") }
+            // Launch errors can finish synchronously, before a second call.
+            if checkOverlap {
+                poller.fetch { _ in fatalError("Overlapping request was queued") }
+            }
         }
     }
 
@@ -24,7 +27,7 @@ struct DashboardStreamTest {
 
         let missing = SnapshotPoller(binary: "/no/such/m4-monitor")
         do {
-            _ = try await sample(missing)
+            _ = try await sample(missing, checkOverlap: false)
             fatalError("Missing executable accepted")
         } catch { print("Missing binary handled") }
 
