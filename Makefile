@@ -71,7 +71,7 @@ LIB_SRCS := \
 
 APP_SRCS := $(LIB_SRCS) src/main.c
 AWAKE_SRCS := $(PROBE_SAMPLER_SRCS) src/snapshot.c src/awake.c
-AWAKE_VERSION := $(shell awk '/^#define M4_MONITOR_VERSION / { gsub(/"/, "", $$3); print $$3 }' src/cli.h)
+AWAKE_VERSION := $(shell awk '$$2 == "M4_MONITOR_VERSION" { gsub(/"/, "", $$3); print $$3 }' src/cli.h)
 
 .PHONY: all test menubar install install-menubar uninstall uninstall-menubar clean
 
