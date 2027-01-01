@@ -48,6 +48,10 @@ jobs:
           "$RUNNER_TEMP/Applications/Ember.app/Contents/MacOS/ember" --help >/dev/null
           make test-ember
           plutil -lint "$RUNNER_TEMP/Applications/Ember.app/Contents/Info.plist"
+          bundle="$RUNNER_TEMP/Applications/Ember.app/Contents"
+          icon=$(plutil -extract CFBundleIconFile raw "$bundle/Info.plist")
+          iconutil -c iconset "$bundle/Resources/$icon" -o "$RUNNER_TEMP/Ember.iconset"
+          test -s "$RUNNER_TEMP/Ember.iconset/icon_512x512@2x.png"
 
   dashboard-macos:
     name: macOS dashboard (ZeroKit)

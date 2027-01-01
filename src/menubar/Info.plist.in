@@ -8,6 +8,8 @@
 	<string>Ember</string>
 	<key>CFBundleDisplayName</key>
 	<string>Ember</string>
+	<key>CFBundleIconFile</key>
+	<string>Ember.icns</string>
 	<key>CFBundleExecutable</key>
 	<string>ember</string>
 	<key>CFBundlePackageType</key>
