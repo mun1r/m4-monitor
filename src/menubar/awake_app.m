@@ -219,6 +219,10 @@ static dispatch_source_t make_terminate_signal_source(int sig) {
     self.menu = [[NSMenu alloc] initWithTitle:@"Ember"];
     self.menu.autoenablesItems = NO;
     self.menu.delegate = self;
+    NSFont *metricFont = [NSFont monospacedDigitSystemFontOfSize:12.0 weight:NSFontWeightRegular];
+    CGFloat metricW = [@"CPU 100.0% \u00b7 RAM 99.9/96 GiB"
+        sizeWithAttributes:@{ NSFontAttributeName: metricFont }].width;
+    self.menu.minimumWidth = (CGFloat)((NSInteger)metricW + 44);
 
     NSMenu *keepMenu = [[NSMenu alloc] initWithTitle:@"Keep Awake"];
     keepMenu.autoenablesItems = NO;
