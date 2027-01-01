@@ -10,13 +10,15 @@ final class DashboardAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMainMenu()
 
-        let frame = NSRect(x: 0, y: 0, width: 1120, height: 800)
+        let frame = NSRect(x: 0, y: 0, width: 1100, height: 680)
         let win = ZeroKitWindow(contentRect: frame, title: "Nadi")
         win.enableUnifiedToolbarChrome(bandHeightPt: 54)
         win.minSize = NSSize(width: 820, height: 580)
 
         do {
             let canvas = try ZeroKitCanvasView(frame: frame)
+            canvas.followSystemAppearance = false
+            canvas.isLightMode = false
             canvas.controller = controller
             controller.canvasView = canvas
             win.contentView = canvas
@@ -63,7 +65,7 @@ enum M4DashboardEntry {
     @MainActor
     static func main() {
         if ZeroKitAgentInspect.runIfRequested(
-            defaultSize: CGSize(width: 1120, height: 800),
+            defaultSize: CGSize(width: 1100, height: 680),
             makeController: { DashboardController() },
             configure: { canvas, ctrl, _ in
                 if let dash = ctrl as? DashboardController {

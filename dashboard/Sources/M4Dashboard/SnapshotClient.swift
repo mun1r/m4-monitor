@@ -219,7 +219,6 @@ final class SnapshotPoller {
     private var pending: (@MainActor (Result<MonitorSnapshot, Error>) -> Void)?
     private var timeout: Task<Void, Never>?
     private let reader = DispatchQueue(label: "io.github.mun1r.m4-dashboard.reader", qos: .utility)
-    private let maxSamples = 60
     // Preserve completed bytes across a child restart, without estimating
     // traffic during an outage. Each child reports cumulative values.
     private struct SessionBytes {
@@ -374,10 +373,60 @@ final class SnapshotPoller {
         output = nil
     }
 
-    func append<T>(_ value: T, to ring: inout [T]) {
-        ring.append(value)
-        if ring.count > maxSamples {
-            ring.removeFirst(ring.count - maxSamples)
+}
+
+enum Metric: Int, CaseIterable {
+    case cpu, gpu, memory, download, fan, upload
+
+    var unit: String { ["%", "%", " GiB", " MB/s", " RPM", " MB/s"][rawValue] }
+
+    func number(_ value: Double?) -> String {
+        guard let value else { return "—" }
+        return String(format: self == .fan ? "%.0f" : "%.1f", value)
+    }
+
+    func format(_ value: Double?) -> String {
+        number(value) + (value == nil ? "" : unit)
+    }
+}
+
+struct DashboardHistory {
+    struct Reading {
+        let time: Date
+        let values: [Double?]
+        subscript(_ metric: Metric) -> Double? { values[metric.rawValue] }
+    }
+
+    private(set) var samples: [Reading] = []
+
+    mutating func record(_ s: MonitorSnapshot, at time: Date) {
+        let values: [Double?] = [
+            s.cpu_percent, s.gpu_percent,
+            s.memory_used_bytes.map { Double($0) / 1_073_741_824 },
+            s.network_down_bps.map { Double($0) / 1_000_000 },
+            s.fan_rpm.map { Double($0) },
+            s.network_up_bps.map { Double($0) / 1_000_000 }
+        ]
+        append(values, at: time)
+    }
+
+    mutating func append(_ values: [Double?], at time: Date) {
+        precondition(values.count == Metric.allCases.count)
+        let clean = values.map { value -> Double? in
+            guard let value, value.isFinite, value >= 0 else { return nil }
+            return value
         }
+        samples.append(Reading(time: time, values: clean))
+        if samples.count > 60 { samples.removeFirst() }
+    }
+
+    func stats(_ metric: Metric) -> (count: Int, average: Double?, peak: Double?) {
+        let valid = samples.compactMap { $0[metric] }
+        return (valid.count, valid.isEmpty ? nil : valid.reduce(0, +) / Double(valid.count), valid.max())
+    }
+
+    var span: Int {
+        guard let a = samples.first, let b = samples.last else { return 0 }
+        return max(0, Int(b.time.timeIntervalSince(a.time).rounded()))
     }
 }

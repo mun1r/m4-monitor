@@ -18,6 +18,29 @@ struct DashboardStreamTest {
         precondition(MonitorFormat.swap(used: 0, total: 0) == "Swap: Not allocated")
         precondition(MonitorFormat.swap(used: nil, total: nil) == "Swap: --")
         precondition(MonitorFormat.swap(used: 0, total: 1024) == "Swap: 0 B / 1.0 KiB")
+        var history = DashboardHistory()
+        let start = Date(timeIntervalSince1970: 0)
+        history.append([100, nil, -1, 0, .nan, .infinity], at: start)
+        precondition(history.stats(.memory).average == nil && history.stats(.fan).peak == nil)
+        precondition(history.stats(.upload).count == 0 && history.stats(.download).average == 0)
+        let fixture = Data("""
+        {"cpu_percent":0,"memory_used_bytes":1073741824,"network_down_bps":1250000,"fan_rpm":1200}
+        """.utf8)
+        let reading = try JSONDecoder().decode(MonitorSnapshot.self, from: fixture)
+        history.record(reading, at: start.addingTimeInterval(2))
+        precondition(history.stats(.cpu).average == 50 && history.stats(.gpu).count == 0)
+        precondition(history.samples.last?[.memory] == 1 && history.samples.last?[.download] == 1.25)
+        precondition(history.stats(.fan).peak == 1200)
+        for n in 1...59 {
+            history.append([Double(n), nil, nil, nil, nil, nil], at: start.addingTimeInterval(Double(n + 1) * 2))
+        }
+        precondition(history.samples.count == 60 && history.span == 118)
+        precondition(history.stats(.cpu).peak == 59 && history.stats(.cpu).average == 29.5)
+        let data = DashboardData(s: reading, awake: true)
+        precondition(data.summaries.count == 4 && data.rows("3").last?.1 == "On")
+        for index in DashboardData.names.indices {
+            precondition(!data.rows(String(index)).isEmpty)
+        }
         let poller = SnapshotPoller()
         defer { poller.stop() }
         let first = try await sample(poller)

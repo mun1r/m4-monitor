@@ -56,7 +56,7 @@ jobs:
       - name: Test Nadi sampler and ZeroKit layouts
         run: |
           make all
-          swiftc -swift-version 6 dashboard/Sources/M4Dashboard/SnapshotClient.swift test/dashboard_stream.swift -o build/dashboard-test
+          swiftc -swift-version 6 dashboard/Sources/M4Dashboard/SnapshotClient.swift dashboard/Sources/M4Dashboard/DashboardData.swift test/dashboard_stream.swift -o build/dashboard-test
           M4_MONITOR_BIN="$PWD/build/m4-monitor" build/dashboard-test
           make install-nadi NADI_APP_DIR="$RUNNER_TEMP/Applications"
           make install-menubar EMBER_APP_DIR="$RUNNER_TEMP/Applications"
@@ -68,7 +68,8 @@ jobs:
           inspect() { "$app/Contents/MacOS/Nadi" --agent-inspect --assert-invariants "$@"; }
           inspect
           inspect --dark --size 820x580
-          inspect --light --size 820x580 --actions '[{"op":"key","key":"2"}]'
+          inspect --light --size 820x580 --actions '[{"op":"key","key":"4"}]'
+          inspect --dark --actions '[{"op":"key","key":"5"},{"op":"key","key":"i"}]'
           ember="$PWD/Applications/Ember.app"
           "$ember/Contents/Helpers/m4-monitor" --version
           "$ember/Contents/MacOS/ember" --version
