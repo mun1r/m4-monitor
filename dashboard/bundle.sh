@@ -37,7 +37,7 @@ if [ "$1" = build ]; then
     plutil -lint "$c/Info.plist"
     install -m 755 "$bin/M4Dashboard" "$c/MacOS/Nadi"
     install -m 755 build/app-sampler "$c/Helpers/m4-monitor"
-    cp dashboard/Nadi.icns NOTICE LICENSE "$c/Resources/"
+    cp dashboard/Sources/M4Dashboard/Island.html dashboard/Nadi.icns NOTICE LICENSE "$c/Resources/"
     cp dashboard/.build/checkouts/ZeroKit/LICENSE "$c/Resources/ZeroKit-LICENSE"
     for resource in "$bin"/*.bundle; do
         [ -d "$resource" ] || continue

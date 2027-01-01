@@ -24,14 +24,15 @@ final class DashboardController: ZeroKitPageController {
     private var pollTimer: Timer?
     private var lastContentHeight: Float = 640
     private var activeTheme: Theme = .apple
-    private var snapshot: MonitorSnapshot?
-    private var errorMessage: String?
+    private(set) var snapshot: MonitorSnapshot?
+    private(set) var errorMessage: String?
     private var powerError: String?
     private var cpuTimes: [Date] = []
     private var netTimes: [Date] = []
-    private var lastSample: Date?
+    private(set) var lastSample: Date?
     private var pauseGeneration: UInt = 0
-    private var paused = false {
+    var onUpdate: (() -> Void)?
+    private(set) var paused = false {
         didSet { if paused { pauseGeneration &+= 1 } }
     }
 
@@ -72,6 +73,13 @@ final class DashboardController: ZeroKitPageController {
         releaseKeepAwake()
     }
 
+    func togglePause() {
+        paused.toggle()
+        onUpdate?()
+        canvasView?.requestRender(immediateWake: true)
+        if !paused { pollNow() }
+    }
+
     private func pollNow() {
         guard !paused else { return }
         let generation = pauseGeneration
@@ -99,6 +107,7 @@ final class DashboardController: ZeroKitPageController {
             case .failure(let err):
                 self.errorMessage = err.localizedDescription
             }
+            self.onUpdate?()
             self.canvasView?.requestRender(immediateWake: true)
         }
     }
@@ -163,9 +172,7 @@ final class DashboardController: ZeroKitPageController {
         }
         switch id {
         case "btn.pause":
-            paused.toggle()
-            if !paused { pollNow() }
-            canvasView?.requestRender(immediateWake: true)
+            togglePause()
         case "btn.awake":
             toggleKeepAwake()
         case "btn.refresh":
@@ -210,9 +217,7 @@ final class DashboardController: ZeroKitPageController {
         if inspector.handleKeyDown(event) { return true }
         let ch = event.charactersIgnoringModifiers.lowercased()
         if ch == " " || ch == "p" {
-            paused.toggle()
-            if !paused { pollNow() }
-            canvasView?.requestRender(immediateWake: true)
+            togglePause()
             return true
         }
         if ch == "1" {

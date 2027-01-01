@@ -1,4 +1,11 @@
-# Nadi (ZeroKit)
+# Nadi Living Island
+
+Nadi opens a floating 448 × 324 pt island over your desktop. Click the header to collapse it to 324 × 76 pt or drag the header to move it. Click the animated bloom or press 1–4 to select CPU, GPU, memory or download throughput. Escape collapses the island. P pauses both the sampler and the bloom.
+
+The local WebKit view receives only the machine label, four readings, memory capacity, sample timestamp and status flags. Average and Peak use valid readings from the last 60 seconds at the latest sample. Missing values appear as a dash. The display uses GiB for memory and decimal MB/s for downloads. The bloom scales downloads up to 50 MB/s without capping the displayed number.
+
+Window → Dashboard (⌘2) opens the full ZeroKit dashboard with inventory and Keep Awake. Window → Living Island (⌘1) brings the island back. Both windows share a single persistent sampler.
+
 
 Standalone macOS full-window system monitor dashboard built with [ZeroKit](https://github.com/OskarGroth/ZeroKit) (Swift 6 + Metal, macOS 14+).
 
@@ -24,7 +31,7 @@ The packaged app uses its embedded CLI. For development, reinstall the CLI toget
 
 The charts show the last 60 available readings, equally spaced by sample, with the elapsed time from first to last. Inventory refreshes at most every 30 seconds. For sensor intervals and pause gaps see the [guide](../docs/guide.md).
 
-## Shortcuts
+## Full dashboard shortcuts
 
 - `1` / `2`: switch **Overview** / **Inventory**
 - `Space` / `p`: pause or resume polling

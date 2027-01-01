@@ -18,6 +18,18 @@ struct DashboardStreamTest {
         precondition(MonitorFormat.swap(used: 0, total: 0) == "Swap: Not allocated")
         precondition(MonitorFormat.swap(used: nil, total: nil) == "Swap: --")
         precondition(MonitorFormat.swap(used: 0, total: 1024) == "Swap: 0 B / 1.0 KiB")
+        let sampleJSON = Data("""
+        {"cpu_percent":0,"memory_used_bytes":1073741824,"memory_total_bytes":17179869184,
+         "network_down_bps":1250000}
+        """.utf8)
+        let snapshot = try JSONDecoder().decode(MonitorSnapshot.self, from: sampleJSON)
+        let island = IslandReading(snapshot, time: Date(timeIntervalSince1970: 60), paused: false, failed: false)
+        precondition(island.values == [0, nil, 1, 1.25])
+        precondition(island.time == 60 && island.capacity == 16)
+        let empty = IslandReading(nil, time: nil, paused: true, failed: true)
+        precondition(empty.values.allSatisfy { $0 == nil })
+        _ = try JSONEncoder().encode(empty)
+
         let poller = SnapshotPoller()
         defer { poller.stop() }
         let first = try await sample(poller)

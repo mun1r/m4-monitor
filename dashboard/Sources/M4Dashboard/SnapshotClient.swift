@@ -381,3 +381,32 @@ final class SnapshotPoller {
         }
     }
 }
+
+// Only send the four displayed metrics and machine label to the local view.
+struct IslandReading: Encodable {
+    let machine: String
+    let time: Double?
+    let values: [Double?]
+    let capacity: Double?
+    let paused: Bool
+    let failed: Bool
+
+    init(_ snapshot: MonitorSnapshot?, time: Date?, paused: Bool, failed: Bool) {
+        self.time = time?.timeIntervalSince1970
+        self.paused = paused
+        self.failed = failed
+        machine = [snapshot?.model, snapshot?.chip].compactMap { $0 }.joined(separator: " · ")
+        let gib = 1_073_741_824.0
+        capacity = snapshot?.memory_total_bytes.flatMap { $0 > 0 ? Double($0) / gib : nil }
+        func valid(_ number: Double?) -> Double? {
+            guard let number, number.isFinite, number >= 0 else { return nil }
+            return number
+        }
+        values = [
+            valid(snapshot?.cpu_percent),
+            valid(snapshot?.gpu_percent),
+            valid(snapshot?.memory_used_bytes.map { Double($0) / gib }),
+            valid(snapshot?.network_down_bps.map { Double($0) / 1_000_000 })
+        ]
+    }
+}

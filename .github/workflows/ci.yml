@@ -62,6 +62,7 @@ jobs:
           make install-menubar EMBER_APP_DIR="$RUNNER_TEMP/Applications"
           cd "$RUNNER_TEMP"
           app="$PWD/Applications/Nadi.app"
+          test -s "$app/Contents/Resources/Island.html"
           iconutil -c iconset "$app/Contents/Resources/Nadi.icns" -o Nadi.iconset
           test -s Nadi.iconset/icon_512x512@2x.png
           "$app/Contents/Helpers/m4-monitor" --json | python3 -m json.tool >/dev/null
