@@ -24,7 +24,7 @@ jobs:
       - name: Run ASan/UBSan tests, build with LTO, and install
         shell: bash
         run: |
-          M4_MONITOR_PREFIX="$RUNNER_TEMP/bin" ./install.sh
+          M4_MONITOR_PREFIX="$RUNNER_TEMP/bin" M4_AWAKE_APP_DIR="$RUNNER_TEMP/Applications" ./install.sh
 
       - name: Smoke test CLI
         shell: bash
@@ -36,3 +36,11 @@ jobs:
             echo "ERROR: --snapshot --compact should have failed" >&2
             exit 1
           fi
+
+      - name: Smoke test M4 Awake menu bar app (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          "$RUNNER_TEMP/Applications/M4 Awake.app/Contents/MacOS/m4-awake" --version
+          "$RUNNER_TEMP/Applications/M4 Awake.app/Contents/MacOS/m4-awake" --help >/dev/null
+          plutil -lint "$RUNNER_TEMP/Applications/M4 Awake.app/Contents/Info.plist"

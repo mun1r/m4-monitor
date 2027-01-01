@@ -11,4 +11,6 @@ With a C11 compiler and Make, run from the repository root:
 
 Press `c` for compact mode, `Space` to pause and `q` to quit. Use `--json` for a single snapshot.
 
+On macOS, `./install.sh` also builds and installs `M4 Awake.app` (standalone Keep Awake menu bar utility with timers, sleep modes, and a live system summary) into `~/Applications`.
+
 [Usage and sensor notes](docs/guide.md) · [MIT license](LICENSE) · [Notices](NOTICE)

@@ -43,6 +43,7 @@ else
 endif
 
 HDRS := \
+	src/awake.h \
 	src/cli.h \
 	src/snapshot.h \
 	src/strbuf.h \
@@ -52,26 +53,34 @@ HDRS := \
 	src/probe/sampler_internal.h \
 	src/probe/term.h
 
-LIB_SRCS := \
+PROBE_SAMPLER_SRCS := \
 	src/probe/counter.c \
 	src/probe/sampler_common.c \
 	src/probe/sampler_cpu_mem.c \
 	src/probe/sampler_gpu.c \
 	src/probe/sampler_fan.c \
 	src/probe/sampler_net.c \
-	src/probe/sampler_disk.c \
+	src/probe/sampler_disk.c
+
+LIB_SRCS := \
+	$(PROBE_SAMPLER_SRCS) \
 	src/probe/term.c \
 	src/cli.c \
 	src/snapshot.c \
 	src/tui.c
 
 APP_SRCS := $(LIB_SRCS) src/main.c
+AWAKE_SRCS := $(PROBE_SAMPLER_SRCS) src/snapshot.c src/awake.c
+AWAKE_VERSION := $(shell awk '/^#define M4_MONITOR_VERSION / { gsub(/"/, "", $$3); print $$3 }' src/cli.h)
 
-.PHONY: all test install uninstall clean
+.PHONY: all test menubar install install-menubar uninstall uninstall-menubar clean
 
 all: build/m4-monitor
 
 ifeq ($(UNAME_S),Darwin)
+AWAKE_APP_DIR ?= $(HOME)/Applications
+MENUBAR_LDFLAGS := $(PLATFORM_LDFLAGS) -framework AppKit
+
 build/apple.o: $(APPLE_SRC) $(HDRS)
 	@mkdir -p build
 	$(CC) $(OBJC_CFLAGS) $(PLATFORM_CFLAGS) $(OPT_OBJC_CFLAGS) $(CFLAGS) -c $(APPLE_SRC) -o $@
@@ -79,13 +88,51 @@ build/apple.o: $(APPLE_SRC) $(HDRS)
 build/apple_test.o: $(APPLE_SRC) $(HDRS)
 	@mkdir -p build
 	$(CC) $(OBJC_CFLAGS) $(PLATFORM_CFLAGS) -O1 -g -fsanitize=address,undefined $(CFLAGS) -c $(APPLE_SRC) -o $@
+
+build/awake_app.o: src/menubar/awake_app.m $(HDRS)
+	@mkdir -p build
+	$(CC) $(OBJC_CFLAGS) $(PLATFORM_CFLAGS) $(OPT_OBJC_CFLAGS) $(CFLAGS) -c src/menubar/awake_app.m -o $@
+
+build/m4-awake: $(AWAKE_SRCS) $(APPLE_OBJ) build/awake_app.o $(HDRS)
+	@mkdir -p build
+	$(CC) $(C_CFLAGS) $(PLATFORM_CFLAGS) $(OPT_CFLAGS) $(CFLAGS) $(AWAKE_SRCS) $(APPLE_OBJ) build/awake_app.o $(MENUBAR_LDFLAGS) $(OPT_LDFLAGS) $(LDFLAGS) -o $@
+
+menubar: build/m4-awake src/menubar/Info.plist.in
+	@mkdir -p "build/M4 Awake.app/Contents/MacOS"
+	@cp build/m4-awake "build/M4 Awake.app/Contents/MacOS/m4-awake"
+	@chmod 755 "build/M4 Awake.app/Contents/MacOS/m4-awake"
+	@sed -e 's/@VERSION@/$(AWAKE_VERSION)/g' -e 's/@MIN_MACOS@/$(MACOSX_DEPLOYMENT_TARGET)/g' \
+		src/menubar/Info.plist.in > "build/M4 Awake.app/Contents/Info.plist"
+	@echo "Built build/M4 Awake.app"
+
+install-menubar: menubar
+	@mkdir -p "$(DESTDIR)$(AWAKE_APP_DIR)"
+	@rm -rf "$(DESTDIR)$(AWAKE_APP_DIR)/.M4 Awake.app.tmp.$$$$"
+	@cp -R "build/M4 Awake.app" "$(DESTDIR)$(AWAKE_APP_DIR)/.M4 Awake.app.tmp.$$$$" && \
+		rm -rf "$(DESTDIR)$(AWAKE_APP_DIR)/M4 Awake.app" && \
+		mv -f "$(DESTDIR)$(AWAKE_APP_DIR)/.M4 Awake.app.tmp.$$$$" "$(DESTDIR)$(AWAKE_APP_DIR)/M4 Awake.app"
+	@echo "Installed $(DESTDIR)$(AWAKE_APP_DIR)/M4 Awake.app"
+
+uninstall-menubar:
+	@rm -rf "$(DESTDIR)$(AWAKE_APP_DIR)/M4 Awake.app" && echo "Removed $(DESTDIR)$(AWAKE_APP_DIR)/M4 Awake.app"
+else
+menubar:
+	@echo "M4 Awake.app is macOS-only (AppKit/IOKit)." >&2
+	@exit 1
+
+install-menubar:
+	@echo "M4 Awake.app is macOS-only (AppKit/IOKit)." >&2
+	@exit 1
+
+uninstall-menubar:
+	@echo "M4 Awake.app is macOS-only (nothing to remove)."
 endif
 
 build/m4-monitor: $(APP_SRCS) $(APPLE_OBJ) $(HDRS)
 	@mkdir -p build
 	$(CC) $(C_CFLAGS) $(PLATFORM_CFLAGS) $(OPT_CFLAGS) $(CFLAGS) $(APP_SRCS) $(APPLE_OBJ) $(PLATFORM_LDFLAGS) $(OPT_LDFLAGS) $(LDFLAGS) -o $@
 
-test: $(LIB_SRCS) $(APPLE_TEST_OBJ) $(HDRS) test/counter_test.c test/monitor_test.c
+test: $(LIB_SRCS) $(AWAKE_SRCS) $(APPLE_TEST_OBJ) $(HDRS) test/counter_test.c test/monitor_test.c test/awake_test.c
 	@mkdir -p build
 	$(CC) $(C_CFLAGS) $(PLATFORM_CFLAGS) -O1 -g -fsanitize=address,undefined $(CFLAGS) \
 		test/counter_test.c src/probe/counter.c $(LDFLAGS) -o build/counter_test
@@ -93,6 +140,9 @@ test: $(LIB_SRCS) $(APPLE_TEST_OBJ) $(HDRS) test/counter_test.c test/monitor_tes
 	$(CC) $(C_CFLAGS) $(PLATFORM_CFLAGS) -O1 -g -fsanitize=address,undefined $(CFLAGS) \
 		test/monitor_test.c $(LIB_SRCS) $(APPLE_TEST_OBJ) $(PLATFORM_LDFLAGS) $(LDFLAGS) -o build/monitor_test
 	./build/monitor_test
+	$(CC) $(C_CFLAGS) $(PLATFORM_CFLAGS) -O1 -g -fsanitize=address,undefined $(CFLAGS) \
+		test/awake_test.c $(AWAKE_SRCS) $(APPLE_TEST_OBJ) $(PLATFORM_LDFLAGS) $(LDFLAGS) -o build/awake_test
+	./build/awake_test
 
 install: build/m4-monitor
 	@mkdir -p "$(DESTDIR)$(PREFIX)"

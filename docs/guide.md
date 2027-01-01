@@ -58,3 +58,21 @@ Run `m4-monitor --json` or `m4-monitor --snapshot`. The `inventory` object is co
 - [XNU](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_descrip.c) exposes system-wide open file objects through `kern.num_files`. Multiple descriptors can share one object.
 
 Only `--snapshot --serial` or `--json --serial` requests the platform serial number. Review reports before sharing. IP addresses, DNS, gateways and volume names can identify your network or device even when the serial is omitted.
+
+## Keep Awake menu bar app (macOS)
+
+On macOS, `./install.sh` (or `make menubar && make install-menubar`) builds and installs the standalone **M4 Awake** menu bar app (`M4 Awake.app`, no Dock icon) into `~/Applications`. Override the directory with `M4_AWAKE_APP_DIR`.
+
+Launch it from Finder, Spotlight, or the shell:
+
+```sh
+open -a "M4 Awake"
+```
+
+- **Sleep modes.** Uses public IOKit power assertions (`IOPMAssertionCreateWithName`):
+  - **Keep System Awake (Allow Display Sleep)** — `PreventUserIdleSystemSleep`
+  - **Keep Display & System Awake** — `PreventUserIdleDisplaySleep`
+- **Timers and custom durations.** Pick Indefinite, 15m, 30m, 1h, 2h, 5h, or enter a custom duration (`45m`, `1h 30m`, `2.5h`, `1d 2h`, `1:30`, `90s`, or bare minutes like `90`, up to 7 days). Timed sessions release the assertion automatically on expiry.
+- **System summary.** The dropdown displays live CPU (with P/E averages when available), memory and pressure, thermal state, fan RPM, Low Power Mode, and power source/adapter rating. Toggle **Show Countdown in Menu Bar** and **Show Metrics in Menu Bar** to customize the menu bar title.
+- **Idle behavior.** No repeating timer runs while inactive with menu closed and bar metrics off. The bundled binary supports `--help` and `--version` without opening AppKit.
+
