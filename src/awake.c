@@ -124,7 +124,7 @@ bool awake_tick(AwakeState *st, int64_t now_ms) {
 }
 
 const char *awake_mode_label(AwakeMode mode) {
-    return (mode == AWAKE_MODE_DISPLAY) ? "Display & System" : "System Only";
+    return (mode == AWAKE_MODE_DISPLAY) ? "System & Display" : "System Only";
 }
 
 const char *awake_format_countdown(int64_t remaining_s, char *buf, size_t cap) {
@@ -209,20 +209,19 @@ int64_t awake_parse_duration_s(const char *raw) {
     return (total > 0 && total <= AWAKE_MAX_DURATION_S) ? total : -1;
 }
 
-void awake_format_status_line(const AwakeState *st, int64_t now_ms, char *buf, size_t cap) {
+void awake_format_menu_label(const AwakeState *st, int64_t now_ms, char *buf, size_t cap) {
     if (!buf || cap == 0) return;
     if (!st || !st->active) {
-        snprintf(buf, cap, "Ember: Off");
+        snprintf(buf, cap, "Keep Awake");
         return;
     }
-    const char *label = awake_mode_label(st->mode);
     int64_t rem = awake_remaining_s(st, now_ms);
     if (rem < 0) {
-        snprintf(buf, cap, "Active \xc2\xb7 %s \xc2\xb7 Indefinite", label);
+        snprintf(buf, cap, "Keep Awake (On)");
     } else {
         char cd[32];
         awake_format_countdown(rem, cd, sizeof(cd));
-        snprintf(buf, cap, "Active \xc2\xb7 %s \xc2\xb7 %s left", label, cd);
+        snprintf(buf, cap, "Keep Awake (%s)", cd);
     }
 }
 
@@ -259,15 +258,24 @@ void awake_format_metrics(const Snapshot *snap, AwakeMetricsSummary *out) {
 
     char cpu_buf[24], used_buf[32], total_buf[32];
     format_percent_x10(snap->cpu_x10, cpu_buf, sizeof(cpu_buf));
-    if (snap->mem_used >= 0 && snap->total_memory >= 0) {
-        format_bytes(snap->mem_used, used_buf, sizeof(used_buf));
-        format_bytes(snap->total_memory, total_buf, sizeof(total_buf));
-        if (snap->memory_pressure == 1 || snap->memory_pressure == 2 || snap->memory_pressure == 4) {
-            snprintf(out->line1, sizeof(out->line1), "CPU %s \xc2\xb7 RAM %s / %s (%s)",
-                     cpu_buf, used_buf, total_buf, format_memory_pressure(snap->memory_pressure));
+    if (snap->mem_used >= 0 && snap->total_memory > 0) {
+        const int64_t gib = 1024LL * 1024 * 1024;
+        const char *tag = (snap->memory_pressure == 2) ? " (Warn)"
+                        : (snap->memory_pressure == 4) ? " (Crit)"
+                        : "";
+        if (snap->total_memory >= gib && (snap->total_memory % gib) == 0 &&
+            snap->mem_used <= INT64_MAX / 10 - (gib / 2)) {
+            int64_t used_x10 = (snap->mem_used * 10 + (gib / 2)) / gib;
+            snprintf(out->line1, sizeof(out->line1),
+                     "CPU %s \xc2\xb7 RAM %" PRId64 ".%" PRId64 "/%" PRId64 " GiB%s",
+                     cpu_buf, used_x10 / 10, used_x10 % 10,
+                     snap->total_memory / gib, tag);
         } else {
-            snprintf(out->line1, sizeof(out->line1), "CPU %s \xc2\xb7 RAM %s / %s",
-                     cpu_buf, used_buf, total_buf);
+            format_bytes(snap->mem_used, used_buf, sizeof(used_buf));
+            format_bytes(snap->total_memory, total_buf, sizeof(total_buf));
+            snprintf(out->line1, sizeof(out->line1),
+                     "CPU %s \xc2\xb7 RAM %s/%s%s",
+                     cpu_buf, used_buf, total_buf, tag);
         }
     } else {
         snprintf(out->line1, sizeof(out->line1), "CPU %s \xc2\xb7 RAM --", cpu_buf);
@@ -277,22 +285,17 @@ void awake_format_metrics(const Snapshot *snap, AwakeMetricsSummary *out) {
                        "Thermal %s", format_thermal_state(snap->thermal_state));
     if (off > 0 && (size_t)off < sizeof(out->line2) && snap->fan.rpm >= 0) {
         int n = snprintf(out->line2 + off, sizeof(out->line2) - (size_t)off,
-                         " \xc2\xb7 Fan %" PRId64 " RPM", snap->fan.rpm);
+                         " \xc2\xb7 %" PRId64 " RPM", snap->fan.rpm);
         if (n > 0) off += n;
     }
     if (off > 0 && (size_t)off < sizeof(out->line2) && snap->low_power_mode == 1) {
         int n = snprintf(out->line2 + off, sizeof(out->line2) - (size_t)off,
-                         " \xc2\xb7 Low Power");
+                         " \xc2\xb7 LPM");
         if (n > 0) off += n;
     }
-    if (off > 0 && (size_t)off < sizeof(out->line2) && snap->power_source[0] != '\0') {
-        if (snap->adapter_rating > 0) {
-            snprintf(out->line2 + off, sizeof(out->line2) - (size_t)off,
-                     " \xc2\xb7 %s (%" PRId64 "W)", snap->power_source, snap->adapter_rating);
-        } else {
-            snprintf(out->line2 + off, sizeof(out->line2) - (size_t)off,
-                     " \xc2\xb7 %s", snap->power_source);
-        }
+    if (off > 0 && (size_t)off < sizeof(out->line2) && snap->adapter_rating > 0) {
+        snprintf(out->line2 + off, sizeof(out->line2) - (size_t)off,
+                 " \xc2\xb7 %" PRId64 "W", snap->adapter_rating);
     }
 
     char cpu_whole[16];

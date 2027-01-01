@@ -70,6 +70,6 @@ open "$HOME/Applications/Ember.app"
 ```
 
 - **Indicator (Apple HIG).** Template SF Symbol with `appearsDisabled`: dimmed outline (`cup.and.saucer`) when Off, solid filled cup (`cup.and.saucer.fill`) when keeping the system awake, solid sun (`sun.max.fill`) when also keeping the display awake.
-- **Compact menu.** Left- or right-click opens the same menu: status header, **Turn Keep Awake On/Off** (`⌘K`), **Duration ▸** (`Indefinite`, `15m`, `30m`, `1h`, `2h`, `5h`, `Custom…`), **Keep Display Awake** toggle, a 2-line system summary (CPU/RAM and Thermal/Fan/Power, sampled off the main thread), **Menu Bar ▸** (`Show Countdown`, `Show Metrics`), and **Quit Ember** (`⌘Q`).
+- **Compact menu.** Left- or right-click opens the same menu: **Keep Awake ▸** (`Off`, `15m`–`8h`, `Until Disabled`, `Custom…`, `System Only` / `System & Display`), **Menu Bar ▸** (`Show Countdown`, `Show Metrics`), a compact 2-line system summary (CPU/RAM and Thermal/Fan/LPM/Watts, sampled off the main thread), **Ember `<version>`**, and **Quit Ember** (`⌘Q`).
 - **Idle behavior.** No repeating timer runs while inactive with menu closed and bar metrics off. The bundled binary supports `--help` and `--version` without opening AppKit.
 

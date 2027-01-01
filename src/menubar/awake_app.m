@@ -17,12 +17,13 @@ static const struct {
     const char *title;
     int64_t seconds;
 } kPresets[] = {
-    { "Indefinite", 0 },
     { "15 Minutes", 900 },
     { "30 Minutes", 1800 },
     { "1 Hour", 3600 },
     { "2 Hours", 7200 },
-    { "5 Hours", 18000 }
+    { "4 Hours", 14400 },
+    { "8 Hours", 28800 },
+    { "Until Disabled", 0 }
 };
 
 static int64_t monotonic_ms(void) {
@@ -54,12 +55,15 @@ static dispatch_source_t make_terminate_signal_source(int sig) {
 @property (nonatomic, strong) dispatch_queue_t sampleQueue;
 @property (nonatomic, copy) NSArray<dispatch_source_t> *signalSources;
 
-@property (nonatomic, strong) NSMenuItem *statusHeaderItem;
-@property (nonatomic, strong) NSMenuItem *toggleItem;
+@property (nonatomic, strong) NSMenuItem *keepAwakeRootItem;
+@property (nonatomic, strong) NSMenuItem *offItem;
 @property (nonatomic, copy) NSArray<NSMenuItem *> *presetItems;
-@property (nonatomic, strong) NSMenuItem *displayModeItem;
+@property (nonatomic, strong) NSMenuItem *customItem;
+@property (nonatomic, strong) NSMenuItem *modeSystemItem;
+@property (nonatomic, strong) NSMenuItem *modeDisplayItem;
 @property (nonatomic, strong) NSMenuItem *metricsLine1Item;
 @property (nonatomic, strong) NSMenuItem *metricsLine2Item;
+@property (nonatomic, strong) NSMenuItem *versionItem;
 @property (nonatomic, strong) NSMenuItem *showCountdownItem;
 @property (nonatomic, strong) NSMenuItem *showMetricsItem;
 
@@ -189,24 +193,16 @@ static dispatch_source_t make_terminate_signal_source(int sig) {
     });
 }
 
-- (NSString *)statusTextAtMs:(int64_t)nowMs {
-    if (self.assertionError.length > 0) {
-        return [@"Error: " stringByAppendingString:self.assertionError];
-    }
-    char buf[160];
-    awake_format_status_line(&_awakeState, nowMs, buf, sizeof(buf));
-    return [NSString stringWithUTF8String:buf] ?: @"Ember: Off";
-}
-
-- (void)setStyledTitle:(NSString *)text
-                onItem:(NSMenuItem *)item
-                  font:(NSFont *)font
-                 color:(NSColor *)color {
+/* Use labelColor on disabled rows so AppKit dimming on Liquid Glass stays legible. */
+- (void)setMetricTitle:(NSString *)text onItem:(NSMenuItem *)item {
     if ([item.title isEqualToString:text]) return;
     item.title = text;
     item.attributedTitle = [[NSAttributedString alloc]
         initWithString:text
-            attributes:@{ NSFontAttributeName: font, NSForegroundColorAttributeName: color }];
+            attributes:@{
+                NSFontAttributeName: [NSFont monospacedDigitSystemFontOfSize:12.0 weight:NSFontWeightRegular],
+                NSForegroundColorAttributeName: [NSColor labelColor]
+            }];
 }
 
 - (NSMenuItem *)makeItem:(NSString *)title
@@ -224,47 +220,36 @@ static dispatch_source_t make_terminate_signal_source(int sig) {
     self.menu.autoenablesItems = NO;
     self.menu.delegate = self;
 
-    self.statusHeaderItem = [[NSMenuItem alloc] initWithTitle:@"" action:nil keyEquivalent:@""];
-    self.statusHeaderItem.enabled = NO;
-    [self.menu addItem:self.statusHeaderItem];
-    [self.menu addItem:[NSMenuItem separatorItem]];
+    NSMenu *keepMenu = [[NSMenu alloc] initWithTitle:@"Keep Awake"];
+    keepMenu.autoenablesItems = NO;
+    self.offItem = [self makeItem:@"Off" action:@selector(turnOff:) key:@"" tag:0];
+    [keepMenu addItem:self.offItem];
 
-    self.toggleItem = [self makeItem:@"Turn Keep Awake On" action:@selector(toggleAwake:) key:@"k" tag:0];
-    [self.menu addItem:self.toggleItem];
-
-    NSMenu *durationMenu = [[NSMenu alloc] initWithTitle:@"Duration"];
-    durationMenu.autoenablesItems = NO;
     NSMutableArray<NSMenuItem *> *presets =
         [NSMutableArray arrayWithCapacity:sizeof(kPresets) / sizeof(kPresets[0])];
     for (size_t i = 0; i < sizeof(kPresets) / sizeof(kPresets[0]); i++) {
         NSString *title = [NSString stringWithUTF8String:kPresets[i].title];
         NSMenuItem *p = [self makeItem:title action:@selector(selectDurationPreset:)
                                    key:@"" tag:(NSInteger)kPresets[i].seconds];
-        [durationMenu addItem:p];
+        [keepMenu addItem:p];
         [presets addObject:p];
     }
     self.presetItems = presets;
-    [durationMenu addItem:[NSMenuItem separatorItem]];
-    [durationMenu addItem:[self makeItem:@"Custom\u2026"
-                                  action:@selector(promptCustomDuration:) key:@"" tag:0]];
+    self.customItem = [self makeItem:@"Custom\u2026"
+                              action:@selector(promptCustomDuration:) key:@"" tag:0];
+    [keepMenu addItem:self.customItem];
 
-    NSMenuItem *durationRoot = [[NSMenuItem alloc] initWithTitle:@"Duration" action:nil keyEquivalent:@""];
-    durationRoot.submenu = durationMenu;
-    [self.menu addItem:durationRoot];
+    [keepMenu addItem:[NSMenuItem separatorItem]];
+    self.modeSystemItem = [self makeItem:@"System Only"
+                                  action:@selector(selectMode:) key:@"" tag:AWAKE_MODE_SYSTEM];
+    self.modeDisplayItem = [self makeItem:@"System & Display"
+                                   action:@selector(selectMode:) key:@"" tag:AWAKE_MODE_DISPLAY];
+    [keepMenu addItem:self.modeSystemItem];
+    [keepMenu addItem:self.modeDisplayItem];
 
-    self.displayModeItem = [self makeItem:@"Keep Display Awake"
-                                   action:@selector(toggleDisplayMode:) key:@"" tag:0];
-    [self.menu addItem:self.displayModeItem];
-
-    [self.menu addItem:[NSMenuItem separatorItem]];
-
-    self.metricsLine1Item = [[NSMenuItem alloc] initWithTitle:@"" action:nil keyEquivalent:@""];
-    self.metricsLine2Item = [[NSMenuItem alloc] initWithTitle:@"" action:nil keyEquivalent:@""];
-    self.metricsLine1Item.enabled = self.metricsLine2Item.enabled = NO;
-    [self.menu addItem:self.metricsLine1Item];
-    [self.menu addItem:self.metricsLine2Item];
-
-    [self.menu addItem:[NSMenuItem separatorItem]];
+    self.keepAwakeRootItem = [[NSMenuItem alloc] initWithTitle:@"Keep Awake" action:nil keyEquivalent:@""];
+    self.keepAwakeRootItem.submenu = keepMenu;
+    [self.menu addItem:self.keepAwakeRootItem];
 
     NSMenu *barMenu = [[NSMenu alloc] initWithTitle:@"Menu Bar"];
     barMenu.autoenablesItems = NO;
@@ -278,6 +263,21 @@ static dispatch_source_t make_terminate_signal_source(int sig) {
     NSMenuItem *barRoot = [[NSMenuItem alloc] initWithTitle:@"Menu Bar" action:nil keyEquivalent:@""];
     barRoot.submenu = barMenu;
     [self.menu addItem:barRoot];
+
+    [self.menu addItem:[NSMenuItem separatorItem]];
+
+    self.metricsLine1Item = [[NSMenuItem alloc] initWithTitle:@"" action:nil keyEquivalent:@""];
+    self.metricsLine2Item = [[NSMenuItem alloc] initWithTitle:@"" action:nil keyEquivalent:@""];
+    self.metricsLine1Item.enabled = self.metricsLine2Item.enabled = NO;
+    [self.menu addItem:self.metricsLine1Item];
+    [self.menu addItem:self.metricsLine2Item];
+
+    [self.menu addItem:[NSMenuItem separatorItem]];
+
+    self.versionItem = [[NSMenuItem alloc] initWithTitle:@"Ember " M4_MONITOR_VERSION
+                                                  action:nil keyEquivalent:@""];
+    self.versionItem.enabled = NO;
+    [self.menu addItem:self.versionItem];
 
     [self.menu addItem:[self makeItem:@"Quit Ember" action:@selector(quitApp:) key:@"q" tag:0]];
 }
@@ -294,7 +294,7 @@ static dispatch_source_t make_terminate_signal_source(int sig) {
     if (_awakeState.active) {
         BOOL display = (_awakeState.mode == AWAKE_MODE_DISPLAY);
         symbol = display ? @"sun.max.fill" : @"cup.and.saucer.fill";
-        label = display ? @"Ember active (Display & System)" : @"Ember active (System Only)";
+        label = display ? @"Ember active (System & Display)" : @"Ember active (System Only)";
         fallback = display ? @"ON*" : @"ON";
         appearsDisabled = NO;
     }
@@ -345,37 +345,56 @@ static dispatch_source_t make_terminate_signal_source(int sig) {
 }
 
 - (void)updateMenuItemsAtMs:(int64_t)nowMs {
-    NSString *statusText = [self statusTextAtMs:nowMs];
-    NSColor *headerColor = self.assertionError.length > 0
-        ? [NSColor systemRedColor]
-        : (_awakeState.active ? [NSColor labelColor] : [NSColor secondaryLabelColor]);
-    [self setStyledTitle:statusText
-                  onItem:self.statusHeaderItem
-                    font:[NSFont monospacedDigitSystemFontOfSize:13.0 weight:NSFontWeightSemibold]
-                   color:headerColor];
+    char labelBuf[64];
+    awake_format_menu_label(&_awakeState, nowMs, labelBuf, sizeof(labelBuf));
+    NSString *rootTitle = [NSString stringWithUTF8String:labelBuf] ?: @"Keep Awake";
+    if (![self.keepAwakeRootItem.title isEqualToString:rootTitle]) {
+        self.keepAwakeRootItem.title = rootTitle;
+    }
 
-    NSString *toggleTitle = _awakeState.active ? @"Turn Keep Awake Off" : @"Turn Keep Awake On";
-    if (![self.toggleItem.title isEqualToString:toggleTitle]) self.toggleItem.title = toggleTitle;
+    NSControlStateValue offState = _awakeState.active ? NSControlStateValueOff : NSControlStateValueOn;
+    if (self.offItem.state != offState) self.offItem.state = offState;
 
+    BOOL matchedPreset = NO;
     for (NSMenuItem *item in self.presetItems) {
         BOOL matched = _awakeState.active && (_awakeState.duration_s == (int64_t)item.tag);
+        if (matched) matchedPreset = YES;
         NSControlStateValue want = matched ? NSControlStateValueOn : NSControlStateValueOff;
         if (item.state != want) item.state = want;
     }
-    NSControlStateValue displayState = (_awakeState.mode == AWAKE_MODE_DISPLAY)
+    NSControlStateValue customState = (_awakeState.active && _awakeState.duration_s > 0 && !matchedPreset)
         ? NSControlStateValueOn : NSControlStateValueOff;
-    if (self.displayModeItem.state != displayState) self.displayModeItem.state = displayState;
+    if (self.customItem.state != customState) self.customItem.state = customState;
+
+    NSControlStateValue sysState = (_awakeState.mode == AWAKE_MODE_SYSTEM)
+        ? NSControlStateValueOn : NSControlStateValueOff;
+    NSControlStateValue dispState = (_awakeState.mode == AWAKE_MODE_DISPLAY)
+        ? NSControlStateValueOn : NSControlStateValueOff;
+    if (self.modeSystemItem.state != sysState) self.modeSystemItem.state = sysState;
+    if (self.modeDisplayItem.state != dispState) self.modeDisplayItem.state = dispState;
 
     NSControlStateValue cdState = _showCountdownInBar ? NSControlStateValueOn : NSControlStateValueOff;
     NSControlStateValue metState = _showMetricsInBar ? NSControlStateValueOn : NSControlStateValueOff;
     if (self.showCountdownItem.state != cdState) self.showCountdownItem.state = cdState;
     if (self.showMetricsItem.state != metState) self.showMetricsItem.state = metState;
 
-    NSFont *metricFont = [NSFont monospacedDigitSystemFontOfSize:12.0 weight:NSFontWeightRegular];
-    [self setStyledTitle:[NSString stringWithUTF8String:_metrics.line1] ?: @"CPU -- \xc2\xb7 RAM --"
-                  onItem:self.metricsLine1Item font:metricFont color:[NSColor secondaryLabelColor]];
-    [self setStyledTitle:[NSString stringWithUTF8String:_metrics.line2] ?: @"Thermal --"
-                  onItem:self.metricsLine2Item font:metricFont color:[NSColor secondaryLabelColor]];
+    [self setMetricTitle:[NSString stringWithUTF8String:_metrics.line1] ?: @"CPU -- \xc2\xb7 RAM --"
+                  onItem:self.metricsLine1Item];
+    [self setMetricTitle:[NSString stringWithUTF8String:_metrics.line2] ?: @"Thermal --"
+                  onItem:self.metricsLine2Item];
+
+    if (self.assertionError.length > 0) {
+        NSString *errTitle = [@"Error: " stringByAppendingString:self.assertionError];
+        if (![self.versionItem.title isEqualToString:errTitle]) {
+            self.versionItem.title = errTitle;
+            self.versionItem.attributedTitle = [[NSAttributedString alloc]
+                initWithString:errTitle
+                    attributes:@{ NSForegroundColorAttributeName: [NSColor systemRedColor] }];
+        }
+    } else if (![self.versionItem.title isEqualToString:@"Ember " M4_MONITOR_VERSION]) {
+        self.versionItem.title = @"Ember " M4_MONITOR_VERSION;
+        self.versionItem.attributedTitle = nil;
+    }
 }
 
 - (void)updateUI {
@@ -425,10 +444,9 @@ static dispatch_source_t make_terminate_signal_source(int sig) {
 
 #pragma mark - Actions
 
-- (void)toggleAwake:(id)sender {
+- (void)turnOff:(id)sender {
     (void)sender;
-    if (_awakeState.active) [self deactivate];
-    else [self activateWithMode:_awakeState.mode durationSeconds:0];
+    [self deactivate];
 }
 
 - (void)selectDurationPreset:(id)sender {
@@ -470,11 +488,10 @@ static dispatch_source_t make_terminate_signal_source(int sig) {
     });
 }
 
-- (void)toggleDisplayMode:(id)sender {
-    (void)sender;
-    AwakeMode newMode = (_awakeState.mode == AWAKE_MODE_DISPLAY)
-        ? AWAKE_MODE_SYSTEM : AWAKE_MODE_DISPLAY;
-    if (_awakeState.active) {
+- (void)selectMode:(id)sender {
+    AwakeMode newMode = (((NSMenuItem *)sender).tag == AWAKE_MODE_DISPLAY)
+        ? AWAKE_MODE_DISPLAY : AWAKE_MODE_SYSTEM;
+    if (_awakeState.active && newMode != _awakeState.mode) {
         NSString *err = nil;
         if (![self applyAssertionForMode:newMode errorMessage:&err]) {
             self.assertionError = err;

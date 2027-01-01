@@ -102,7 +102,7 @@ static void test_awake_formatters(void) {
     char buf[160];
 
     assert(strcmp(awake_mode_label(AWAKE_MODE_SYSTEM), "System Only") == 0);
-    assert(strcmp(awake_mode_label(AWAKE_MODE_DISPLAY), "Display & System") == 0);
+    assert(strcmp(awake_mode_label(AWAKE_MODE_DISPLAY), "System & Display") == 0);
     assert(strcmp(awake_format_countdown(-1, buf, sizeof(buf)), "") == 0);
     assert(strcmp(awake_format_countdown(0, buf, sizeof(buf)), "00:00") == 0);
     assert(strcmp(awake_format_countdown(125, buf, sizeof(buf)), "02:05") == 0);
@@ -114,16 +114,16 @@ static void test_awake_formatters(void) {
 
     AwakeState st;
     awake_init(&st, AWAKE_MODE_SYSTEM);
-    awake_format_status_line(&st, 0, buf, sizeof(buf));
-    assert(strcmp(buf, "Ember: Off") == 0);
+    awake_format_menu_label(&st, 0, buf, sizeof(buf));
+    assert(strcmp(buf, "Keep Awake") == 0);
 
     awake_start(&st, AWAKE_MODE_DISPLAY, 0, 1000);
-    awake_format_status_line(&st, 5000, buf, sizeof(buf));
-    assert(strcmp(buf, "Active \xc2\xb7 Display & System \xc2\xb7 Indefinite") == 0);
+    awake_format_menu_label(&st, 5000, buf, sizeof(buf));
+    assert(strcmp(buf, "Keep Awake (On)") == 0);
 
     awake_start(&st, AWAKE_MODE_SYSTEM, 900, 1000);
-    awake_format_status_line(&st, 1000, buf, sizeof(buf));
-    assert(strcmp(buf, "Active \xc2\xb7 System Only \xc2\xb7 15:00 left") == 0);
+    awake_format_menu_label(&st, 1000, buf, sizeof(buf));
+    assert(strcmp(buf, "Keep Awake (15:00)") == 0);
 
     AwakeMetricsSummary met;
     memset(&met, 0, sizeof(met));
@@ -168,9 +168,17 @@ static void test_awake_metrics_summary(void) {
     full.adapter_rating = 65;
 
     awake_format_metrics(&full, &out);
-    assert(strcmp(out.line1, "CPU 14.4% \xc2\xb7 RAM 9.4 GiB / 16.0 GiB (Normal)") == 0);
-    assert(strcmp(out.line2, "Thermal Nominal \xc2\xb7 Fan 1200 RPM \xc2\xb7 Low Power \xc2\xb7 AC Power (65W)") == 0);
+    assert(strcmp(out.line1, "CPU 14.4% \xc2\xb7 RAM 9.4/16 GiB") == 0);
+    assert(strcmp(out.line2, "Thermal Nominal \xc2\xb7 1200 RPM \xc2\xb7 LPM \xc2\xb7 65W") == 0);
     assert(strcmp(out.bar_compact, "CPU 14% \xc2\xb7 9.4 GiB") == 0);
+
+    full.memory_pressure = 2;
+    awake_format_metrics(&full, &out);
+    assert(strcmp(out.line1, "CPU 14.4% \xc2\xb7 RAM 9.4/16 GiB (Warn)") == 0);
+
+    full.memory_pressure = 4;
+    awake_format_metrics(&full, &out);
+    assert(strcmp(out.line1, "CPU 14.4% \xc2\xb7 RAM 9.4/16 GiB (Crit)") == 0);
 }
 
 int main(void) {

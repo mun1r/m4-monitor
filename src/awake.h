@@ -39,7 +39,7 @@ const char *awake_mode_label(AwakeMode mode);
 const char *awake_format_countdown(int64_t remaining_s, char *buf, size_t cap);
 int64_t awake_parse_duration_s(const char *raw);
 
-void awake_format_status_line(const AwakeState *st, int64_t now_ms, char *buf, size_t cap);
+void awake_format_menu_label(const AwakeState *st, int64_t now_ms, char *buf, size_t cap);
 void awake_format_menubar_title(const AwakeState *st, int64_t now_ms,
                                 bool show_countdown, bool show_metrics,
                                 const AwakeMetricsSummary *metrics,
