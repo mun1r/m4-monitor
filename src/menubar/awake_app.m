@@ -171,7 +171,7 @@ static dispatch_source_t make_terminate_signal_source(int sig) {
     dispatch_async(self.sampleQueue, ^{
         Snapshot snap = sample_live(SAMPLE_THERMAL);
         AwakeMetricsSummary summary;
-        if (!primeOnly) awake_format_metrics(&snap, &summary);
+        awake_format_metrics(&snap, &summary);
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) strongSelf = weakSelf;
             if (!strongSelf) return;
