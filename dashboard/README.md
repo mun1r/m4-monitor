@@ -1,10 +1,8 @@
-# Nadi Living Island
+# Nadi Living Dashboard
 
-Nadi opens a floating 448 × 324 pt island over your desktop. Click the header to collapse it to 324 × 76 pt or drag the header to move it. Click the animated bloom or press 1–4 to select CPU, GPU, memory or download throughput. Escape collapses the island. P pauses both the sampler and the bloom.
+One ZeroKit window shows the live bloom, selected history, core activity and four summaries. Click the bloom to cycle metrics. Hover over the graph for timestamps and values. Select any summary heading, GPU or Inventaris to inspect the details in place. Scroll inside a long panel and press Escape to dismiss it.
 
-The local WebKit view receives only the machine label, four readings, memory capacity, sample timestamp and status flags. Average and Peak use valid readings from the last 60 seconds at the latest sample. Missing values appear as a dash. The display uses GiB for memory and decimal MB/s for downloads. The bloom scales downloads up to 50 MB/s without capping the displayed number.
-
-Window → Dashboard (⌘2) opens the full ZeroKit dashboard with inventory and Keep Awake. Window → Living Island (⌘1) brings the island back. Both windows share a single persistent sampler.
+Average and Peak use the valid readings among the latest 60 samples. Gaps stay visible. RAM uses GiB. The selected network graph uses decimal MB/s for both lines, with separate download and upload session totals in the summary. The bloom stops animating when paused, hidden, covered by a detail panel or when Reduce Motion is enabled.
 
 
 Standalone macOS full-window system monitor dashboard built with [ZeroKit](https://github.com/OskarGroth/ZeroKit) (Swift 6 + Metal, macOS 14+).
@@ -31,9 +29,12 @@ The packaged app uses its embedded CLI. For development, reinstall the CLI toget
 
 The charts show the last 60 available readings, equally spaced by sample, with the elapsed time from first to last. Inventory refreshes at most every 30 seconds. For sensor intervals and pause gaps see the [guide](../docs/guide.md).
 
-## Full dashboard shortcuts
+## Shortcuts
 
-- `1` / `2`: switch **Overview** / **Inventory**
+- 1–5 select CPU, GPU, memory, download or fan
+- I opens system inventory
+- T switches between light and dark
+- ? shows shortcuts
 - `Space` / `p`: pause or resume polling
 - `a`: toggle Keep Awake (`PreventUserIdleSystemSleep`)
 - `r`: request a sample while running

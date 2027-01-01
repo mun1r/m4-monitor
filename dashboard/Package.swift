@@ -17,7 +17,6 @@ let package = Package(
                 .product(name: "ZeroKitMac", package: "ZeroKit"),
                 .product(name: "ZeroKitUI", package: "ZeroKit")
             ],
-            resources: [.copy("Island.html")],
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("IOKit"),
