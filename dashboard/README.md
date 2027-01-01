@@ -22,11 +22,12 @@ Set `M4_MONITOR_BIN=/path/to/m4-monitor` if the binary is not in `~/.local/bin/m
 
 The packaged app uses its embedded CLI. For development, reinstall the CLI together with the dashboard. An older binary that only knows `--json` cannot serve the stream. The dashboard requests one sample every two seconds. Pause stops requests and keeps the same process alive. Refreshes during an outstanding request are skipped. There is an eight-second deadline, after which the next tick can start a new sampler. Session totals retain the last successful counts across restarts. Traffic while disconnected cannot be reconstructed.
 
-The charts show the last 60 available readings, equally spaced by sample, with the elapsed time from first to last. Inventory refreshes at most every 30 seconds. For sensor intervals and pause gaps see the [guide](../docs/guide.md).
+Select CPU, GPU, Memory or Network to see utilization, used memory or download speed. All four histories keep updating while polling. Average and Peak use the same last 60 valid readings as the selected chart, including zeros. Samples are equally spaced with elapsed time from first to last. Expand System Details for upload speed, session totals, GPU activity, swap, hardware and inventory. Inventory refreshes at most every 30 seconds. For sensor intervals and pause gaps see the [guide](../docs/guide.md).
 
 ## Shortcuts
 
-- `1` / `2`: switch **Overview** / **Inventory**
+- `1` through `4` select CPU, GPU, Memory and Network respectively
+- `d` toggles System Details and Escape collapses it
 - `Space` / `p`: pause or resume polling
 - `a`: toggle Keep Awake (`PreventUserIdleSystemSleep`)
 - `r`: request a sample while running

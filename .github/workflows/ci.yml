@@ -68,7 +68,9 @@ jobs:
           inspect() { "$app/Contents/MacOS/Nadi" --agent-inspect --assert-invariants "$@"; }
           inspect
           inspect --dark --size 820x580
-          inspect --light --size 820x580 --actions '[{"op":"key","key":"2"}]'
+          for key in 2 3 4 d; do
+            inspect --light --size 820x580 --actions "[{\"op\":\"key\",\"key\":\"$key\"}]"
+          done
           ember="$PWD/Applications/Ember.app"
           "$ember/Contents/Helpers/m4-monitor" --version
           "$ember/Contents/MacOS/ember" --version

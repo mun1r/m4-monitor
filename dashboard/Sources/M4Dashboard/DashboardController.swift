@@ -12,13 +12,10 @@ final class DashboardController: ZeroKitPageController {
     weak var canvasView: ZeroKitCanvasView?
     private let poller = SnapshotPoller()
     private let inspector = InspectorOverlay()
-    private let tabBar = LiquidGlassTabBar(
-        tabs: [
-            .init(id: "overview", title: "Overview", symbol: "gauge.with.dots.needle.33percent"),
-            .init(id: "inventory", title: "Inventory", symbol: "internaldrive")
-        ],
-        selectedID: "overview"
-    )
+    private var metric: HistoryMetric = .cpu
+    private var histories: [HistoryMetric: MetricHistory] = [:]
+    private var detailsOpen = false
+    private var detailsOffset: Float = 0
 
     private var scrollY = ScrollAxisState()
     private var pollTimer: Timer?
@@ -27,17 +24,11 @@ final class DashboardController: ZeroKitPageController {
     private var snapshot: MonitorSnapshot?
     private var errorMessage: String?
     private var powerError: String?
-    private var cpuTimes: [Date] = []
-    private var netTimes: [Date] = []
     private var lastSample: Date?
     private var pauseGeneration: UInt = 0
     private var paused = false {
         didSet { if paused { pauseGeneration &+= 1 } }
     }
-
-    private var cpuHistory: [Float] = []
-    private var downHistory: [Float] = []
-    private var upHistory: [Float] = []
 
     private static let nullAssertionID = IOPMAssertionID(kIOPMNullAssertionID)
     private var assertionID: IOPMAssertionID = DashboardController.nullAssertionID
@@ -87,14 +78,8 @@ final class DashboardController: ZeroKitPageController {
                 self.snapshot = snap
                 self.lastSample = now
                 self.errorMessage = nil
-                if let cpu = snap.cpu_percent, cpu.isFinite {
-                    self.poller.append(Float(max(0, min(100, cpu))), to: &self.cpuHistory)
-                    self.poller.append(now, to: &self.cpuTimes)
-                }
-                if let down = snap.network_down_bps, let up = snap.network_up_bps {
-                    self.poller.append(Float(down) / 1048576, to: &self.downHistory)
-                    self.poller.append(Float(up) / 1048576, to: &self.upHistory)
-                    self.poller.append(now, to: &self.netTimes)
+                for item in HistoryMetric.allCases {
+                    self.histories[item, default: MetricHistory()].record(item.reading(snap), at: now)
                 }
             case .failure(let err):
                 self.errorMessage = err.localizedDescription
@@ -146,33 +131,31 @@ final class DashboardController: ZeroKitPageController {
 
     func step(dt: Float, viewportPt: CGSize, now: CFTimeInterval) -> Bool {
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let a = tabBar.step(dt: dt, reduceMotion: reduceMotion)
         scrollY.viewportExtent = Float(max(1, viewportPt.height - headerHeightPt))
         scrollY.contentExtent = max(scrollY.viewportExtent, lastContentHeight)
-        let b = scrollY.step(dt: dt, reduceMotion: reduceMotion)
-        return a || b
+        return scrollY.step(dt: dt, reduceMotion: reduceMotion)
     }
 
     func handleAction(id: String, pointPt: CGPoint, modifiers: KeyModifiers, clickCount: Int) {
         if inspector.handleAction(id: id, currentTheme: activeTheme) { return }
-        if tabBar.handleAction(id: id) {
+        if let item = HistoryMetric.allCases.first(where: { $0.action == id }) {
+            metric = item
             scrollY.offset = 0
-            scrollY.velocity = 0
-            canvasView?.requestRender(immediateWake: true)
-            return
+        } else if id == "details" {
+            detailsOpen.toggle()
+            scrollY.offset = detailsOpen ? detailsOffset : 0
+        } else {
+            switch id {
+            case "btn.pause":
+                paused.toggle()
+                if !paused { pollNow() }
+            case "btn.awake": toggleKeepAwake()
+            case "btn.refresh": pollNow()
+            default: return
+            }
         }
-        switch id {
-        case "btn.pause":
-            paused.toggle()
-            if !paused { pollNow() }
-            canvasView?.requestRender(immediateWake: true)
-        case "btn.awake":
-            toggleKeepAwake()
-        case "btn.refresh":
-            pollNow()
-        default:
-            break
-        }
+        scrollY.velocity = 0
+        canvasView?.requestRender(immediateWake: true)
     }
 
     func handleVerticalScroll(deltaY: Float, phase: NSEvent.Phase, momentumPhase: NSEvent.Phase,
@@ -215,16 +198,12 @@ final class DashboardController: ZeroKitPageController {
             canvasView?.requestRender(immediateWake: true)
             return true
         }
-        if ch == "1" {
-            tabBar.selectedID = "overview"
-            scrollY.offset = 0
-            canvasView?.requestRender(immediateWake: true)
+        if let key = Int(ch), (1...4).contains(key), let item = HistoryMetric(rawValue: key - 1) {
+            handleAction(id: item.action, pointPt: .zero, modifiers: [], clickCount: 1)
             return true
         }
-        if ch == "2" {
-            tabBar.selectedID = "inventory"
-            scrollY.offset = 0
-            canvasView?.requestRender(immediateWake: true)
+        if ch == "d" || (ch == "\u{1b}" && detailsOpen) {
+            handleAction(id: "details", pointPt: .zero, modifiers: [], clickCount: 1)
             return true
         }
         if ch == "a" {
@@ -251,9 +230,8 @@ final class DashboardController: ZeroKitPageController {
         ctx.drawsDefaultFocusRing = true
         let pal = ctx.palette
         let fullRect = CGRect(origin: .zero, size: viewportPt)
-        ctx.addRect(fullRect, radiusPt: 0, fill: pal.canvasBg, layer: .baseChrome)
+        ctx.addRect(fullRect, radiusPt: 0, fill: pal.surface, layer: .baseChrome)
 
-        let pad: CGFloat = 24
         let contentRect = CGRect(
             x: 0,
             y: headerHeightPt,
@@ -261,25 +239,15 @@ final class DashboardController: ZeroKitPageController {
             height: max(0, viewportPt.height - headerHeightPt)
         )
 
-        let scrollOff = CGFloat(scrollY.offset)
         ctx.withClip(contentRect) {
-            let startY = headerHeightPt + 16 - scrollOff
-            let innerW = max(320, viewportPt.width - pad * 2)
-            let endY: CGFloat
-            if tabBar.selectedID == "inventory" {
-                endY = drawInventory(into: ctx, x: pad, y: startY, width: innerW, clip: contentRect)
-            } else {
-                endY = drawOverview(into: ctx, x: pad, y: startY, width: innerW, clip: contentRect)
-            }
-            let totalH = (endY - startY) + 28
-            self.lastContentHeight = Float(max(contentRect.height, totalH))
+            drawPage(ctx, clip: contentRect, hover: hoveredID, focus: focusedID)
         }
 
         drawHeader(into: ctx, viewportPt: viewportPt, hoveredID: hoveredID, focusedID: focusedID)
         inspector.draw(into: ctx, viewportPt: viewportPt, hoveredID: hoveredID, pointerPt: pointerPt)
     }
 
-    // MARK: - Header & Floating Liquid Glass Tab Bar
+    // MARK: - Header
 
     private func drawHeader(
         into ctx: RenderContext,
@@ -289,7 +257,7 @@ final class DashboardController: ZeroKitPageController {
     ) {
         let pal = ctx.palette
         let headerRect = CGRect(x: 0, y: 0, width: viewportPt.width, height: headerHeightPt)
-        ctx.addRect(headerRect, radiusPt: 0, fill: pal.canvasBg, opacity: 0.94, layer: .glassChrome)
+        ctx.addRect(headerRect, radiusPt: 0, fill: pal.surface, opacity: 0.94, layer: .glassChrome)
         ctx.addLine(
             from: CGPoint(x: 0, y: headerHeightPt - 0.5),
             to: CGPoint(x: viewportPt.width, y: headerHeightPt - 0.5),
@@ -321,15 +289,6 @@ final class DashboardController: ZeroKitPageController {
                      maxWidthPt: max(180, viewportPt.width - 280),
                      layer: .glassChrome)
 
-        // Center: Floating Liquid Glass Tab Bar
-        tabBar.draw(
-            into: ctx,
-            centerXPt: viewportPt.width * 0.5,
-            topYPt: 11,
-            hoveredID: hoveredID,
-            focusedID: focusedID,
-            pressedID: ctx.pressedElementID
-        )
 
         // Right: Awake & Pause controls (dynamic width so labels never truncate)
         let btnH: CGFloat = 28
@@ -398,119 +357,133 @@ final class DashboardController: ZeroKitPageController {
         }
     }
 
-    // MARK: - Overview Tab
+    // MARK: - Single-page monitor
 
-    private func drawOverview(into ctx: RenderContext, x: CGFloat, y: CGFloat, width: CGFloat, clip: CGRect) -> CGFloat {
+    private func drawPage(_ ctx: RenderContext, clip: CGRect, hover: String?, focus: String?) {
         let pal = ctx.palette
-        let gap: CGFloat = 14
-        var curY = y
         let s = snapshot
-
-        // 1. KPI Strip (4 equal cards)
-        let kpiCount = 4
-        let kpiW = (width - gap * CGFloat(kpiCount - 1)) / CGFloat(kpiCount)
-        let kpiH: CGFloat = 88
-
-        // CPU KPI
-        let cpuVal = s?.cpu_percent
-        let cpuSub: String = {
-            if let p = s?.cpu_p_percent, let e = s?.cpu_e_percent {
-                return String(format: "P %.0f%% · E %.0f%%", p, e)
+        let top = clip.minY - CGFloat(scrollY.offset)
+        let width = clip.width
+        let tileWidth = (width - 32) / 4
+        let captions = [s?.logical_cpus.map { "\($0) cores" } ?? "--", "Device activity",
+                        "of \(MonitorFormat.bytes(s?.memory_total_bytes))", "Download"]
+        for item in HistoryMetric.allCases {
+            let id = item.action
+            let active = item == metric
+            let tile = CGRect(x: 16 + CGFloat(item.rawValue) * tileWidth, y: top + 10,
+                              width: tileWidth - 4, height: 92)
+            if active || hover == id || ctx.pressedElementID == id {
+                ctx.addRect(tile, radiusPt: 11, fill: pal.accent,
+                            opacity: ctx.pressedElementID == id ? 0.17 : (active ? 0.10 : 0.05),
+                            clipPt: clip, layer: .cards)
             }
-            return s?.logical_cpus.map { "\($0) cores" } ?? "--"
-        }()
-        drawKPICard(
-            into: ctx,
-            rect: CGRect(x: x, y: curY, width: kpiW, height: kpiH),
-            title: "CPU",
-            meta: cpuSub,
-            value: MonitorFormat.percent(cpuVal),
-            progress: cpuVal.map { Float(max(0, min(1, $0 / 100.0))) },
-            barColor: pal.accent,
-            clip: clip
-        )
+            let value = item.format(item.reading(s))
+            let caption = captions[item.rawValue]
+            ctx.registerHit(HitRegion(id: id, rectPt: tile, clipRectPt: clip, label: item.title,
+                                      value: "\(value), \(caption)", help: "Show history",
+                                      isSelected: active, isFocused: focus == id, cursor: .pointingHand))
+            let x = Float(tile.minX + 14)
+            let ink = active ? ctx.ink(.accent) : ctx.ink(.primary)
+            ctx.drawText(item.title, xPt: x, yPt: Float(top + 21), role: .regular, sizePt: 13,
+                         ink: ink, clipPt: clip, layer: .cards)
+            ctx.drawText(value, xPt: x, yPt: Float(top + 40), role: .semibold,
+                         sizePt: width < 900 ? 21 : 25, ink: ink, maxWidthPt: tile.width - 24,
+                         clipPt: clip, layer: .cards)
+            ctx.drawText(caption, xPt: x, yPt: Float(top + 76), role: .regular, sizePt: 12,
+                         ink: ctx.ink(.secondary), clipPt: clip, layer: .cards)
+        }
 
-        // GPU KPI
-        let gpuVal = s?.gpu_percent
-        let gpuSub = "Activity"
-        drawKPICard(
-            into: ctx,
-            rect: CGRect(x: x + (kpiW + gap), y: curY, width: kpiW, height: kpiH),
-            title: "GPU",
-            meta: gpuSub,
-            value: MonitorFormat.percent(gpuVal),
-            progress: gpuVal.map { Float(max(0, min(1, $0 / 100.0))) },
-            barColor: SIMD4<Float>(0.31, 0.66, 0.54, 1.0),
-            clip: clip
-        )
+        let split = floor(width * 0.61)
+        let columns = max(1, Int((split - 32) / 42))
+        let rows = max(1, ((s?.cpu_cores?.count ?? 0) + columns - 1) / columns)
+        let coreHeight = 43 + CGFloat(rows) * 58
+        let height = max(clip.height - 160, 220 + coreHeight)
+        let body = CGRect(x: 0, y: top + 112, width: width, height: height)
+        let left = CGRect(x: 0, y: body.minY, width: split, height: height - coreHeight)
+        ctx.addLine(from: CGPoint(x: split, y: body.minY), to: CGPoint(x: split, y: body.maxY),
+                    widthPt: 0.75, color: pal.border, clipPt: clip, layer: .cards)
+        divider(ctx, body, clip)
+        drawHistory(ctx, rect: left, clip: clip)
+        drawCores(ctx, rect: CGRect(x: 16, y: left.maxY, width: split - 32, height: coreHeight),
+                  columns: columns, clip: clip)
+        drawSummary(ctx, rect: CGRect(x: split + 20, y: body.minY, width: width - split - 40,
+                                      height: height), clip: clip)
 
-        // Memory KPI
-        let memRatio: Float? = {
-            guard let u = s?.memory_used_bytes, let t = s?.memory_total_bytes, t > 0 else { return nil }
-            return Float(max(0, min(1, Double(u) / Double(t))))
-        }()
-        let memColor: SIMD4<Float> = {
-            let lv = s?.memory_pressure_level ?? 1
-            if lv >= 4 { return pal.danger }
-            if lv >= 2 { return pal.warn }
-            return pal.accent
-        }()
-        drawKPICard(
-            into: ctx,
-            rect: CGRect(x: x + (kpiW + gap) * 2, y: curY, width: kpiW, height: kpiH),
-            title: "MEMORY",
-            meta: s?.memory_pressure ?? "--",
-            metaColor: memColor,
-            value: MonitorFormat.memPair(used: s?.memory_used_bytes, total: s?.memory_total_bytes),
-            progress: memRatio,
-            barColor: memColor,
-            clip: clip
-        )
+        let row = CGRect(x: 0, y: body.maxY, width: width, height: 48)
+        detailsOffset = Float(112 + height)
+        divider(ctx, row, clip)
+        if hover == "details" || ctx.pressedElementID == "details" {
+            ctx.addRect(row, radiusPt: 0, fill: pal.accent, opacity: 0.07, clipPt: clip, layer: .cards)
+        }
+        ctx.registerHit(HitRegion(id: "details", rectPt: row, clipRectPt: clip, label: "System Details",
+                                  value: detailsOpen ? "Expanded" : "Collapsed",
+                                  isFocused: focus == "details", cursor: .pointingHand))
+        ctx.drawText(detailsOpen ? "⌄   System Details" : "›   System Details", xPt: 24,
+                     yPt: Float(row.minY + 15), role: .semibold, sizePt: 14,
+                     ink: ctx.ink(.primary), clipPt: clip, layer: .cards)
+        ctx.drawLabel("\(s?.model ?? "--")  ·  macOS \(s?.macos_version ?? "--")",
+                      in: row.insetBy(dx: 24, dy: 0), role: .regular, sizePt: 12,
+                      ink: ctx.ink(.secondary), alignment: .trailing, clipPt: clip, layer: .cards)
+        var end = row.maxY
+        if detailsOpen {
+            let half = (width - 48) / 2
+            let card = CGRect(x: 16, y: end, width: half, height: 124)
+            _ = drawGPUCard(into: ctx, rect: card, clip: clip)
+            _ = drawNetworkCard(into: ctx, rect: card.offsetBy(dx: half + 16, dy: 0), clip: clip)
+            let memory = CGRect(x: 16, y: card.maxY + 16, width: width - 32, height: 156)
+            _ = drawMemoryCard(into: ctx, rect: memory, clip: clip)
+            end = drawInventory(into: ctx, x: 16, y: memory.maxY + 16, width: width - 32, clip: clip) + 16
+        }
+        lastContentHeight = Float(end - top)
+    }
 
-        // System KPI
-        let thermalStr = s?.thermal_state ?? "--"
-        let thermCol: SIMD4<Float> = {
-            if thermalStr == "Critical" || thermalStr == "Serious" { return pal.danger }
-            if thermalStr == "Fair" { return pal.warn }
-            return pal.good
-        }()
-        let systemMeta = s?.processes.map { $0 == 1 ? "1 process" : "\($0) processes" } ?? ""
-        let lpmStr = s?.low_power_mode.map { $0 ? "Low Power On" : "Low Power Off" } ?? "Low Power --"
-        let pwrStr = s?.power_source ?? "--"
-        drawKPICard(
-            into: ctx,
-            rect: CGRect(x: x + (kpiW + gap) * 3, y: curY, width: kpiW, height: kpiH),
-            title: "SYSTEM",
-            meta: systemMeta,
-            value: thermalStr,
-            valueColor: thermalStr == "Nominal" ? pal.textPrimary : thermCol,
-            footer: "\(pwrStr) · \(lpmStr)",
-            clip: clip
-        )
+    private func divider(_ ctx: RenderContext, _ rect: CGRect, _ clip: CGRect) {
+        ctx.addLine(from: rect.origin, to: CGPoint(x: rect.maxX, y: rect.minY),
+                    widthPt: 0.75, color: ctx.palette.border, clipPt: clip, layer: .cards)
+    }
 
-        curY += kpiH + gap
+    private func drawSummary(_ ctx: RenderContext, rect: CGRect, clip: CGRect) {
+        let s = snapshot
+        let pal = ctx.palette
+        func line(_ title: String, _ value: String, _ y: CGFloat, heading: Bool = false,
+                  color: SIMD4<Float>? = nil) {
+            let r = CGRect(x: rect.minX, y: y, width: rect.width, height: 19)
+            ctx.drawLabel(title, in: r, role: heading ? .semibold : .regular, sizePt: heading ? 14 : 12,
+                          ink: ctx.ink(heading ? .primary : .secondary), alignment: .leading,
+                          clipPt: clip, layer: .cards)
+            ctx.drawLabel(value, in: r, role: .regular, sizePt: 12,
+                          ink: color.map { .solid($0) } ?? ctx.ink(.primary),
+                          alignment: .trailing, clipPt: clip, layer: .cards)
+        }
+        func bar(_ y: CGFloat) -> CGRect {
+            CGRect(x: rect.minX, y: y, width: rect.width, height: 7)
+        }
+        let y = rect.minY + 15
+        let pressure = s?.memory_pressure_level ?? 0
+        line("Memory", s?.memory_pressure.map { "\($0) pressure" } ?? "--", y, heading: true,
+             color: pressure >= 4 ? pal.danger : (pressure >= 2 ? pal.warn : nil))
+        drawMemoryBar(ctx, barRect: bar(y + 28), clip: clip)
+        line("App \(MonitorFormat.bytes(s?.memory_app_bytes))", "Wired \(MonitorFormat.bytes(s?.memory_wired_bytes))", y + 43)
+        line("Compressed \(MonitorFormat.bytes(s?.memory_compressed_bytes))", "Cached \(MonitorFormat.bytes(s?.memory_cache_bytes))", y + 67)
 
-        // 2. Two-column body (Left 7/12, Right 5/12)
-        let leftW = floor((width - gap) * 0.58)
-        let rightW = width - gap - leftW
-        let leftX = x
-        let rightX = x + leftW + gap
+        let disk = rect.minY + rect.height * 0.37
+        divider(ctx, bar(disk), clip)
+        let ok = s?.smart?.status_ok
+        line("Storage", ok.map { $0 ? "SMART OK" : "SMART WARN" } ?? "SMART --",
+             disk + 14, heading: true, color: ok.map { $0 ? pal.good : pal.danger })
+        let used = s?.root_statvfs_used_bytes
+        let total = s?.root_statvfs_total_bytes
+        let ratio = (total ?? 0) > 0 ? Float(used ?? 0) / Float(max(1, total ?? 1)) : 0
+        drawBar(into: ctx, rect: bar(disk + 43), ratio: ratio,
+                color: ratio >= 0.9 ? pal.danger : (ratio >= 0.75 ? pal.warn : pal.accent), clip: clip)
+        line("\(MonitorFormat.bytes(used)) of \(MonitorFormat.bytes(total))",
+             s?.smart?.temperature_c.map { String(format: "%.1f °C", $0) } ?? "--", disk + 60)
 
-        var leftY = curY
-        let coreColumns = max(1, Int((leftW - 24) / 78))
-        let count = snapshot?.cpu_cores?.count ?? 0
-        let extraRows = max(0, (count + coreColumns - 1) / coreColumns - 2)
-        let cpuHeight = 220 + CGFloat(extraRows) * 38
-        leftY += drawCPUCard(into: ctx, rect: CGRect(x: leftX, y: leftY, width: leftW, height: cpuHeight), clip: clip) + gap
-        leftY += drawMemoryCard(into: ctx, rect: CGRect(x: leftX, y: leftY, width: leftW, height: 156), clip: clip) + gap
-        leftY += drawGPUCard(into: ctx, rect: CGRect(x: leftX, y: leftY, width: leftW, height: 122), clip: clip)
-
-        var rightY = curY
-        rightY += drawNetworkCard(into: ctx, rect: CGRect(x: rightX, y: rightY, width: rightW, height: 220), clip: clip) + gap
-        rightY += drawDiskCard(into: ctx, rect: CGRect(x: rightX, y: rightY, width: rightW, height: 182), clip: clip) + gap
-        rightY += drawCoolingCard(into: ctx, rect: CGRect(x: rightX, y: rightY, width: rightW, height: 96), clip: clip)
-
-        return max(leftY, rightY)
+        let power = rect.minY + rect.height * 0.67
+        divider(ctx, bar(power), clip)
+        line("Cooling & power", s?.thermal_state ?? "--", power + 14, heading: true)
+        line("Fan speed", s?.fan_rpm.map { "\($0) RPM" } ?? "--", power + 43)
+        line(s?.power_source ?? "--", s?.low_power_mode.map { $0 ? "Low Power On" : "Low Power Off" } ?? "--", power + 68)
     }
 
     private func drawCard(into ctx: RenderContext, rect: CGRect, title: String, rightMeta: String? = nil, rightColor: SIMD4<Float>? = nil, sourceHelp: String? = nil, clip: CGRect) {
@@ -532,41 +505,6 @@ final class DashboardController: ZeroKitPageController {
         }
     }
 
-    private func drawKPICard(
-        into ctx: RenderContext,
-        rect: CGRect,
-        title: String,
-        meta: String,
-        metaColor: SIMD4<Float>? = nil,
-        value: String,
-        valueColor: SIMD4<Float>? = nil,
-        progress: Float? = nil,
-        barColor: SIMD4<Float>? = nil,
-        footer: String? = nil,
-        clip: CGRect
-    ) {
-        let pal = ctx.palette
-        ctx.addRect(rect, radiusPt: ctx.themeRadius(14), fill: pal.surface, border: pal.border, borderWidthPt: 0.75, clipPt: clip, layer: .cards)
-        ctx.drawText(title, xPt: Float(rect.minX + 16), yPt: Float(rect.minY + 13), role: .semibold, sizePt: 11,
-                     trackingPt: 0.35, ink: ctx.ink(.secondary), clipPt: clip, layer: .cards)
-        let metaOffset = 24 + ctx.measureWidth(title, role: .semibold, sizePt: 11, trackingPt: 0.35)
-        ctx.drawLabel(meta, in: CGRect(x: rect.minX + metaOffset, y: rect.minY + 11, width: rect.width - metaOffset - 16, height: 16),
-                      role: .mono, sizePt: 11.5, ink: metaColor.map { .solid($0) } ?? ctx.ink(.secondary),
-                      alignment: .trailing, clipPt: clip, layer: .cards)
-        let width = ctx.measureWidth(value, role: .monoMedium, sizePt: 22)
-        let valueSize: CGFloat = max(14, min(22, 22 * (rect.width - 32) / max(width, 1)))
-        ctx.drawText(value, xPt: Float(rect.minX + 16), yPt: Float(rect.minY + 33), role: .monoMedium, sizePt: valueSize,
-                     ink: valueColor.map { .solid($0) } ?? ctx.ink(.primary),
-                     maxWidthPt: rect.width - 32, clipPt: clip, layer: .cards)
-        if let p = progress, let col = barColor {
-            drawBar(into: ctx, rect: CGRect(x: rect.minX + 16, y: rect.maxY - 16, width: rect.width - 32, height: 6),
-                    ratio: p, color: col, clip: clip)
-        } else if let foot = footer {
-            ctx.drawText(foot, xPt: Float(rect.minX + 16), yPt: Float(rect.maxY - 21), role: .mono, sizePt: 11.5,
-                         ink: ctx.ink(.secondary), maxWidthPt: rect.width - 32, clipPt: clip, layer: .cards)
-        }
-    }
-
     private func drawBar(into ctx: RenderContext, rect: CGRect, ratio: Float, color: SIMD4<Float>, clip: CGRect) {
         let pal = ctx.palette
         let r = Float(rect.height * 0.5)
@@ -584,7 +522,7 @@ final class DashboardController: ZeroKitPageController {
                            times: [Date], clip: CGRect) -> CGRect {
         let gutter = ceil(ctx.measureWidth(top, role: .mono, sizePt: 11)) + 8
         let plot = CGRect(x: card.minX + 16 + gutter, y: card.minY + 40,
-                          width: card.width - 32 - gutter, height: 72)
+                          width: card.width - 32 - gutter, height: card.height - 68)
         func tick(_ text: String, _ x: CGFloat, _ y: CGFloat, anchor: CGFloat) {
             let w = ctx.measureWidth(text, role: .mono, sizePt: 11)
             ctx.drawText(text, xPt: Float(x - w * anchor), yPt: Float(y), role: .mono,
@@ -599,27 +537,41 @@ final class DashboardController: ZeroKitPageController {
             tick("−\(duration / 2)s", plot.midX, y, anchor: 0.5)
         }
         if !times.isEmpty {
-            tick(paused || errorMessage != nil ? "Last" : "Now", plot.maxX, y, anchor: 1)
+            tick(paused || errorMessage != nil || times.last != lastSample ? "Last" : "Now", plot.maxX, y, anchor: 1)
         }
         return plot
     }
 
-    private func drawCPUCard(into ctx: RenderContext, rect: CGRect, clip: CGRect) -> CGFloat {
+    private func drawHistory(_ ctx: RenderContext, rect: CGRect, clip: CGRect) {
         let pal = ctx.palette
-        drawCard(into: ctx, rect: rect, title: "CPU History & Clusters", rightMeta: "\(cpuHistory.count) samples · \(span(cpuTimes))s", clip: clip)
-
-        let chartRect = chartAxes(ctx, card: rect, top: "100%", times: cpuTimes, clip: clip)
-        ctx.addRect(chartRect, radiusPt: 8, fill: pal.surfaceSubtle, clipPt: clip, layer: .cards)
+        let history = histories[metric] ?? MetricHistory()
+        let title = metric == .network ? "Download history" : "\(metric.title) history"
+        let stats = "Average \(metric.format(history.average))    Peak \(metric.format(history.peak))"
+        let header = CGRect(x: 16, y: rect.minY + 12, width: rect.width - 32, height: 20)
+        ctx.drawLabel(title, in: header, role: .semibold, sizePt: 14, ink: ctx.ink(.primary),
+                      alignment: .leading, clipPt: clip, layer: .cards)
+        ctx.drawLabel(stats, in: header, role: .regular, sizePt: 12, ink: ctx.ink(.secondary),
+                      alignment: .trailing, clipPt: clip, layer: .cards)
+        ctx.registerHit(HitRegion(id: "history", rectPt: header, clipRectPt: clip,
+                                  role: .staticText, label: title, value: stats, isInteractive: false))
+        let limit: Double
+        switch metric {
+        case .cpu, .gpu: limit = 100
+        case .memory: limit = max(1, Double(snapshot?.memory_total_bytes ?? 0), history.peak ?? 0)
+        case .network: limit = max(1, history.peak ?? 0)
+        }
+        let chartRect = chartAxes(ctx, card: rect, top: metric.format(limit),
+                                  times: history.samples.map(\.time), clip: clip)
         for frac in [0.25, 0.5, 0.75] {
             let gy = chartRect.minY + chartRect.height * CGFloat(frac)
             ctx.addLine(from: CGPoint(x: chartRect.minX, y: gy), to: CGPoint(x: chartRect.maxX, y: gy),
                         widthPt: 0.5, color: pal.border, clipPt: clip, layer: .cards)
         }
-        if cpuHistory.count >= 2 {
+        if history.samples.count >= 2 {
             ctx.addSparkline(
-                values: cpuHistory,
+                values: history.samples.map { Float($0.value) },
                 in: chartRect.insetBy(dx: 2, dy: 4),
-                minValue: 0, maxValue: 100, widthPt: 2.0,
+                minValue: 0, maxValue: Float(limit), widthPt: 2.0,
                 color: pal.accent,
                 fillTopColor: SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, 0.25),
                 fillBottomColor: SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, 0.02),
@@ -628,50 +580,45 @@ final class DashboardController: ZeroKitPageController {
         }
 
 
-        // Grow the card on narrow displays and higher core counts.
-        let cores = snapshot?.cpu_cores ?? []
-        if !cores.isEmpty {
-            let cols = min(max(1, Int((rect.width - 24) / 78)), (cores.count + 1) / 2)
-            let cg: CGFloat = 8
-            let cellW = (rect.width - 32 - cg * CGFloat(cols - 1)) / CGFloat(cols)
-            let cellH: CGFloat = 30
-            let gridTop = chartRect.maxY + 26
-            for (idx, c) in cores.enumerated() {
-                let row = idx / cols
-                let col = idx % cols
-                let cr = CGRect(x: rect.minX + 16 + CGFloat(col) * (cellW + cg),
-                                y: gridTop + CGFloat(row) * (cellH + 8),
-                                width: cellW, height: cellH)
-                ctx.addRect(cr, radiusPt: 6, fill: pal.surfaceSubtle, clipPt: clip, layer: .cards)
-                let kindTag = (c.kind == "P" || c.kind == "E") ? "\(c.kind!)\(c.id ?? idx)" : "C\(c.id ?? idx)"
-                let pct = c.percent ?? 0
-                ctx.drawText(kindTag, xPt: Float(cr.minX + 6), yPt: Float(cr.minY + 4), role: .mono, sizePt: 11.5,
-                             ink: ctx.ink(.secondary), clipPt: clip, layer: .cards)
-                ctx.drawLabel(c.percent == nil ? "--" : String(format: "%.0f%%", pct),
-                              in: CGRect(x: cr.minX + 6, y: cr.minY + 3, width: cr.width - 12, height: 14),
-                              role: .mono, sizePt: 11.5, ink: ctx.ink(.primary), alignment: .trailing,
-                              clipPt: clip, layer: .cards)
-                let barCol = (c.kind == "E") ? SIMD4<Float>(0.31, 0.66, 0.54, 1.0) : pal.accent
-                drawBar(into: ctx, rect: CGRect(x: cr.minX + 6, y: cr.maxY - 8, width: cr.width - 12, height: 4),
-                        ratio: pct.rounded() >= 1 ? Float(max(0, min(1, pct / 100.0))) : 0, color: barCol, clip: clip)
-            }
-        }
-        return rect.height
     }
 
-    private func drawMemoryCard(into ctx: RenderContext, rect: CGRect, clip: CGRect) -> CGFloat {
-        let pal = ctx.palette
-        let s = snapshot
-        let swapText = MonitorFormat.swap(used: s?.swap_used_bytes, total: s?.swap_total_bytes)
-        drawCard(into: ctx, rect: rect, title: "Memory Breakdown", rightMeta: swapText, clip: clip)
+    private func drawCores(_ ctx: RenderContext, rect: CGRect, columns: Int, clip: CGRect) {
+        divider(ctx, rect, clip)
+        let cores = snapshot?.cpu_cores ?? []
+        let e = cores.filter { $0.kind == "E" }.count
+        let p = cores.filter { $0.kind == "P" }.count
+        ctx.drawText("CPU cores", xPt: Float(rect.minX), yPt: Float(rect.minY + 12),
+                     role: .semibold, sizePt: 14, ink: ctx.ink(.primary), clipPt: clip, layer: .cards)
+        let summary = e + p > 0 ? "\(e) efficiency · \(p) performance" : "--"
+        ctx.drawLabel(summary, in: CGRect(x: rect.minX, y: rect.minY + 12, width: rect.width, height: 18),
+                      role: .regular, sizePt: 12, ink: ctx.ink(.secondary), alignment: .trailing,
+                      clipPt: clip, layer: .cards)
+        let count = min(columns, max(1, cores.count))
+        let width = rect.width / CGFloat(count)
+        for (i, core) in cores.enumerated() {
+            let x = rect.minX + CGFloat(i % count) * width
+            let y = rect.minY + 38 + CGFloat(i / count) * 58
+            let label = CGRect(x: x, y: y, width: width, height: 16)
+            ctx.drawLabel("\(core.kind ?? "C")\(core.id ?? i)", in: label, role: .mono, sizePt: 11,
+                          ink: ctx.ink(.secondary), alignment: .center, clipPt: clip, layer: .cards)
+            let bar = CGRect(x: x + 3, y: y + 21, width: width - 6, height: 5)
+            drawBar(into: ctx, rect: bar, ratio: Float((core.percent ?? 0) / 100),
+                    color: core.kind == "E" ? ctx.palette.good : ctx.palette.accent, clip: clip)
+            let value = core.percent.map { String(format: "%.0f%%", $0) } ?? "--"
+            ctx.drawLabel(value, in: label.offsetBy(dx: 0, dy: 31), role: .mono, sizePt: 11,
+                          ink: ctx.ink(.primary), alignment: .center, clipPt: clip, layer: .cards)
+        }
+    }
 
+    private func drawMemoryBar(_ ctx: RenderContext, barRect: CGRect, clip: CGRect) {
+        let s = snapshot
+        let pal = ctx.palette
         let total = Double(max(1, s?.memory_total_bytes ?? 1))
         let app = Double(max(0, s?.memory_app_bytes ?? 0))
         let wired = Double(max(0, s?.memory_wired_bytes ?? 0))
         let comp = Double(max(0, s?.memory_compressed_bytes ?? 0))
         let cache = Double(max(0, s?.memory_cache_bytes ?? 0))
 
-        let barRect = CGRect(x: rect.minX + 16, y: rect.minY + 44, width: rect.width - 32, height: 12)
         ctx.addRect(barRect, radiusPt: 6, fill: pal.surfaceSubtle, clipPt: clip, layer: .cards)
 
         let segs: [(Double, SIMD4<Float>)] = [
@@ -689,6 +636,16 @@ final class DashboardController: ZeroKitPageController {
                 segX += w
             }
         }
+    }
+
+    private func drawMemoryCard(into ctx: RenderContext, rect: CGRect, clip: CGRect) -> CGFloat {
+        let pal = ctx.palette
+        let s = snapshot
+        let swapText = MonitorFormat.swap(used: s?.swap_used_bytes, total: s?.swap_total_bytes)
+        drawCard(into: ctx, rect: rect, title: "Memory Breakdown", rightMeta: swapText, clip: clip)
+
+        let barRect = CGRect(x: rect.minX + 16, y: rect.minY + 44, width: rect.width - 32, height: 12)
+        drawMemoryBar(ctx, barRect: barRect, clip: clip)
 
         let items: [(String, String, SIMD4<Float>)] = [
             ("App", MonitorFormat.bytes(s?.memory_app_bytes), pal.accent),
@@ -757,32 +714,6 @@ final class DashboardController: ZeroKitPageController {
         ctx.drawText(upText, xPt: Float(upX), yPt: legY, role: .mono, sizePt: 11.5,
                      ink: .solid(upColor), clipPt: clip, layer: .cards)
 
-        let peak = max(1.0, (downHistory.max() ?? 0), (upHistory.max() ?? 0))
-        let chartRect = chartAxes(ctx, card: rect, top: String(format: "%.1f MiB/s", peak),
-                                  times: netTimes, clip: clip)
-        ctx.addRect(chartRect, radiusPt: 8, fill: pal.surfaceSubtle, clipPt: clip, layer: .cards)
-        if downHistory.count >= 2 {
-            ctx.addSparkline(
-                values: downHistory,
-                in: chartRect.insetBy(dx: 2, dy: 4),
-                minValue: 0, maxValue: peak, widthPt: 1.8,
-                color: pal.accent,
-                fillTopColor: SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, 0.22),
-                fillBottomColor: SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, 0.02),
-                clipPt: clip, layer: .cards
-            )
-        }
-        if upHistory.count >= 2 {
-            ctx.addSparkline(
-                values: upHistory,
-                in: chartRect.insetBy(dx: 2, dy: 4),
-                minValue: 0, maxValue: peak, widthPt: 1.5,
-                color: upColor,
-                clipPt: clip, layer: .cards
-            )
-        }
-
-
         let ethStr: String = {
             guard let e = s?.ethernet, let name = e.interface else { return "--" }
             let ip = e.ipv4 ?? "--"
@@ -799,7 +730,7 @@ final class DashboardController: ZeroKitPageController {
 
         let lines: [(String, String)] = [("Ethernet", ethStr), ("Wi-Fi", wifiStr), ("Total", sessStr)]
         for (i, row) in lines.enumerated() {
-            let ly = chartRect.maxY + 26 + CGFloat(i) * 22
+            let ly = rect.minY + 44 + CGFloat(i) * 22
             ctx.drawText(row.0, xPt: Float(rect.minX + 16), yPt: Float(ly), role: .regular, sizePt: 12,
                          ink: ctx.ink(.secondary), clipPt: clip, layer: .cards)
             ctx.drawLabel(row.1, in: CGRect(x: rect.minX + 76, y: ly - 1, width: rect.width - 92, height: 18),
@@ -923,7 +854,7 @@ final class DashboardController: ZeroKitPageController {
         return rect.height
     }
 
-    // MARK: - Inventory Tab
+    // MARK: - System details
 
     private func drawInventory(into ctx: RenderContext, x: CGFloat, y: CGFloat, width: CGFloat, clip: CGRect) -> CGFloat {
         let gap: CGFloat = 16
