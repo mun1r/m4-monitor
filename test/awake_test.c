@@ -168,9 +168,13 @@ static void test_awake_metrics_summary(void) {
     full.adapter_rating = 65;
 
     awake_format_metrics(&full, &out);
-    assert(strcmp(out.line1, "CPU 14.4% \xc2\xb7 RAM 9.4/16 GiB") == 0);
+    assert(strcmp(out.line1, "CPU 14.4% \xc2\xb7 RAM 9.4/16 GiB (Normal)") == 0);
     assert(strcmp(out.line2, "Thermal Nominal \xc2\xb7 1200 RPM \xc2\xb7 LPM \xc2\xb7 65W") == 0);
     assert(strcmp(out.bar_compact, "CPU 14% \xc2\xb7 9.4 GiB") == 0);
+
+    full.memory_pressure = -1;
+    awake_format_metrics(&full, &out);
+    assert(strcmp(out.line1, "CPU 14.4% \xc2\xb7 RAM 9.4/16 GiB") == 0);
 
     full.memory_pressure = 2;
     awake_format_metrics(&full, &out);

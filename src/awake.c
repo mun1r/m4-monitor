@@ -260,7 +260,8 @@ void awake_format_metrics(const Snapshot *snap, AwakeMetricsSummary *out) {
     format_percent_x10(snap->cpu_x10, cpu_buf, sizeof(cpu_buf));
     if (snap->mem_used >= 0 && snap->total_memory > 0) {
         const int64_t gib = 1024LL * 1024 * 1024;
-        const char *tag = (snap->memory_pressure == 2) ? " (Warn)"
+        const char *tag = (snap->memory_pressure == 1) ? " (Normal)"
+                        : (snap->memory_pressure == 2) ? " (Warn)"
                         : (snap->memory_pressure == 4) ? " (Crit)"
                         : "";
         if (snap->total_memory >= gib && (snap->total_memory % gib) == 0 &&
