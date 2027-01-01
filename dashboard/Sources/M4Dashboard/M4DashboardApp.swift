@@ -4,22 +4,16 @@ import ZeroKitMac
 
 @MainActor
 final class DashboardAppDelegate: NSObject, NSApplicationDelegate {
-    var window: NSWindow?
+    var window: ZeroKitWindow?
     let controller = DashboardController()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let frame = NSRect(x: 0, y: 0, width: 1120, height: 740)
-        let win = NSWindow(
-            contentRect: frame,
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
-        win.title = "m4-monitor"
-        win.titleVisibility = .hidden
-        win.titlebarAppearsTransparent = true
-        win.minSize = NSSize(width: 820, height: 560)
-        win.center()
+        setupMainMenu()
+
+        let frame = NSRect(x: 0, y: 0, width: 1120, height: 800)
+        let win = ZeroKitWindow(contentRect: frame, title: "m4-monitor")
+        win.enableUnifiedToolbarChrome(bandHeightPt: 54)
+        win.minSize = NSSize(width: 820, height: 580)
 
         do {
             let canvas = try ZeroKitCanvasView(frame: frame)
@@ -36,6 +30,25 @@ final class DashboardAppDelegate: NSObject, NSApplicationDelegate {
         controller.startPolling()
     }
 
+    private func setupMainMenu() {
+        let mainMenu = NSMenu()
+
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Quit M4Dashboard", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+        mainMenu.addItem(appItem)
+
+        let windowItem = NSMenuItem()
+        let windowMenu = NSMenu(title: "Window")
+        windowMenu.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowItem.submenu = windowMenu
+        mainMenu.addItem(windowItem)
+
+        NSApp.mainMenu = mainMenu
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         controller.stop()
     }
@@ -50,7 +63,7 @@ enum M4DashboardEntry {
     @MainActor
     static func main() {
         if ZeroKitAgentInspect.runIfRequested(
-            defaultSize: CGSize(width: 1120, height: 740),
+            defaultSize: CGSize(width: 1120, height: 800),
             makeController: { DashboardController() },
             configure: { canvas, ctrl, _ in
                 if let dash = ctrl as? DashboardController {
