@@ -15,6 +15,12 @@ typedef enum {
     KEY_QUIT = 2
 } KeyAction;
 
+typedef enum {
+    COLOR_TRUECOLOR = 0,
+    COLOR_256 = 1,
+    COLOR_16 = 2
+} ColorDepth;
+
 typedef struct {
     Snapshot snap;
     History history;
@@ -31,6 +37,7 @@ typedef struct {
     bool diag;
     bool ascii;
     bool color;
+    ColorDepth color_depth;
     bool light_theme;
     ProbeDiag diag_info;
     int64_t last_refresh_ms;
@@ -41,6 +48,8 @@ const char *bar_empty(int64_t permille, int64_t width, bool ascii, char *buf, si
 const char *bar_track(int64_t permille, int64_t width, bool ascii, char *buf, size_t cap);
 const char *spark_block(const char *history, size_t hist_len, int64_t width, bool ascii, char *buf, size_t cap);
 
+ColorDepth detect_color_depth(const char *colorterm, const char *term_program, const char *term);
+bool parse_colorfgbg_light(const char *v);
 bool auto_compact_needed(int64_t width, int64_t height, bool diag);
 KeyAction handle_key_byte(TuiState *s, int64_t key);
 void render_frame(TuiState *s, int64_t width, int64_t height, StrBuf *out);

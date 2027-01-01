@@ -1,6 +1,7 @@
 /* CLI argument parsing helpers (shared by main.c and monitor_test.c). */
 #include "cli.h"
 #include <ctype.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -34,7 +35,7 @@ const char *help_text(void) {
            "  --tui-no-gpu            skip GPU refresh\n\n"
            "Environment:\n"
            "  NO_COLOR=1              disable color output\n"
-           "  TERM=dumb               disable color and use ASCII glyphs\n"
+           "  TERM=dumb               refuse TUI (use --snapshot or --json)\n"
            "  SSH_CONNECTION/SSH_TTY  auto-select ASCII glyphs (override with --unicode)\n"
            "  COLORFGBG               auto-detect light theme when background >= 7\n\n"
            "Sensor availability varies by platform. Power source and SMART data are cached.\n";
@@ -45,8 +46,9 @@ int64_t parse_interval_s(const char *raw) {
     while (*raw && isspace((unsigned char)*raw)) raw++;
     if (*raw == '\0') return -1;
     char *end = NULL;
+    errno = 0;
     long v = strtol(raw, &end, 10);
-    if (end == raw) return -1;
+    if (errno != 0 || end == raw) return -1;
     while (*end && isspace((unsigned char)*end)) end++;
     if (*end != '\0') return -1;
     return (v >= 1 && v <= 10) ? (int64_t)v : -1;

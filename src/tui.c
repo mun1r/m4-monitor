@@ -3,6 +3,7 @@
 #include "tui.h"
 #include "sampler.h"
 #include "term.h"
+#include <errno.h>
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,6 +37,12 @@ typedef struct {
 #define INK_DEF(dr, dg, db, lr, lg, lb) \
     { INK_ESC(dr, dg, db), INK_ESCB(dr, dg, db), INK_ESC(lr, lg, lb), INK_ESCB(lr, lg, lb) }
 
+#define INK_256(d, l) \
+    { "\x1b[38;5;" #d "m", "\x1b[1;38;5;" #d "m", "\x1b[38;5;" #l "m", "\x1b[1;38;5;" #l "m" }
+
+#define INK_16(d, l) \
+    { "\x1b[" #d "m", "\x1b[1;" #d "m", "\x1b[" #l "m", "\x1b[1;" #l "m" }
+
 static const InkEntry g_palette[INK_COUNT] = {
     [INK_BORDER]      = INK_DEF(110, 121, 163,  107, 116, 137),
     [INK_TRACK]       = INK_DEF(100, 110, 145,  123, 132, 152),
@@ -49,27 +56,129 @@ static const InkEntry g_palette[INK_COUNT] = {
     [INK_CRIT]        = INK_DEF(247, 118, 142,  190,  18,  60),
 };
 
-static const char *ink_escape(uint32_t id, bool bold, bool light) {
+static const InkEntry g_palette_256[INK_COUNT] = {
+    [INK_BORDER]      = INK_256(103, 102),
+    [INK_TRACK]       = INK_256(60,  102),
+    [INK_KEY]         = INK_256(189, 234),
+    [INK_TEXT]        = INK_256(189, 234),
+    [INK_MUTED]       = INK_256(146, 240),
+    [INK_ACCENT]      = INK_256(111,  26),
+    [INK_ACCENT_SOFT] = INK_256(117,  31),
+    [INK_OK]          = INK_256(150,  28),
+    [INK_WARN]        = INK_256(179, 130),
+    [INK_CRIT]        = INK_256(210, 161),
+};
+
+static const InkEntry g_palette_16[INK_COUNT] = {
+    [INK_BORDER]      = INK_16(90, 90),
+    [INK_TRACK]       = INK_16(90, 90),
+    [INK_KEY]         = INK_16(97, 30),
+    [INK_TEXT]        = INK_16(37, 30),
+    [INK_MUTED]       = INK_16(90, 90),
+    [INK_ACCENT]      = INK_16(94, 34),
+    [INK_ACCENT_SOFT] = INK_16(96, 36),
+    [INK_OK]          = INK_16(92, 32),
+    [INK_WARN]        = INK_16(93, 33),
+    [INK_CRIT]        = INK_16(91, 31),
+};
+
+static const char *ink_escape(uint32_t id, bool bold, bool light, ColorDepth depth) {
     if (id >= INK_COUNT) return NULL;
-    const InkEntry *e = &g_palette[id];
+    const InkEntry *pal = depth == COLOR_256 ? g_palette_256
+                        : (depth == COLOR_16 ? g_palette_16 : g_palette);
+    const InkEntry *e = &pal[id];
     if (light) return bold ? e->light_bold : e->light;
     return bold ? e->dark_bold : e->dark;
 }
 
+ColorDepth detect_color_depth(const char *colorterm, const char *term_program, const char *term) {
+    if (colorterm && (strstr(colorterm, "truecolor") || strstr(colorterm, "24bit")))
+        return COLOR_TRUECOLOR;
+    if (term && strstr(term, "direct"))
+        return COLOR_TRUECOLOR;
+    if (term_program) {
+        static const char *const tc_terms[] = {
+            "Apple_Terminal", "iTerm.app", "WezTerm", "ghostty", "kitty",
+            "Alacritty", "vscode", "Hyper", "Tabby", "WarpTerminal"
+        };
+        for (size_t i = 0; i < sizeof(tc_terms) / sizeof(tc_terms[0]); i++) {
+            if (strcmp(term_program, tc_terms[i]) == 0) return COLOR_TRUECOLOR;
+        }
+    }
+    if (term && strstr(term, "256color")) return COLOR_256;
+    return COLOR_16;
+}
+
+static uint32_t utf8_decode_cp(const char *s, size_t len, size_t *step) {
+    unsigned char c0 = (unsigned char)s[0];
+    if (c0 < 0x80U) { *step = 1; return c0; }
+    if ((c0 & 0xE0U) == 0xC0U && len >= 2 &&
+        ((unsigned char)s[1] & 0xC0U) == 0x80U) {
+        *step = 2;
+        return ((uint32_t)(c0 & 0x1FU) << 6) | (uint32_t)((unsigned char)s[1] & 0x3FU);
+    }
+    if ((c0 & 0xF0U) == 0xE0U && len >= 3 &&
+        ((unsigned char)s[1] & 0xC0U) == 0x80U &&
+        ((unsigned char)s[2] & 0xC0U) == 0x80U) {
+        *step = 3;
+        return ((uint32_t)(c0 & 0x0FU) << 12) |
+               ((uint32_t)((unsigned char)s[1] & 0x3FU) << 6) |
+               (uint32_t)((unsigned char)s[2] & 0x3FU);
+    }
+    if ((c0 & 0xF8U) == 0xF0U && len >= 4 &&
+        ((unsigned char)s[1] & 0xC0U) == 0x80U &&
+        ((unsigned char)s[2] & 0xC0U) == 0x80U &&
+        ((unsigned char)s[3] & 0xC0U) == 0x80U) {
+        *step = 4;
+        return ((uint32_t)(c0 & 0x07U) << 18) |
+               ((uint32_t)((unsigned char)s[1] & 0x3FU) << 12) |
+               ((uint32_t)((unsigned char)s[2] & 0x3FU) << 6) |
+               (uint32_t)((unsigned char)s[3] & 0x3FU);
+    }
+    *step = 1;
+    return c0;
+}
+
+static int64_t cp_display_width(uint32_t cp) {
+    if (cp < 0x20U || (cp >= 0x7FU && cp < 0xA0U)) return 0;
+    if ((cp >= 0x0300U && cp <= 0x036FU) ||
+        (cp >= 0x1AB0U && cp <= 0x1AFFU) ||
+        (cp >= 0x1DC0U && cp <= 0x1DFFU) ||
+        (cp >= 0x200BU && cp <= 0x200FU) ||
+        (cp >= 0x20D0U && cp <= 0x20FFU) ||
+        (cp >= 0xFE00U && cp <= 0xFE0FU) ||
+        (cp >= 0xFE20U && cp <= 0xFE2FU) ||
+        cp == 0xFEFFU)
+        return 0;
+    if ((cp >= 0x1100U && cp <= 0x115FU) ||
+        (cp >= 0x2E80U && cp <= 0x303EU) ||
+        (cp >= 0x3040U && cp <= 0xA4CFU) ||
+        (cp >= 0xAC00U && cp <= 0xD7A3U) ||
+        (cp >= 0xF900U && cp <= 0xFAFFU) ||
+        (cp >= 0xFE10U && cp <= 0xFE19U) ||
+        (cp >= 0xFE30U && cp <= 0xFE6FU) ||
+        (cp >= 0xFF01U && cp <= 0xFF60U) ||
+        (cp >= 0xFFE0U && cp <= 0xFFE6U) ||
+        (cp >= 0x1F300U && cp <= 0x1FAFFU) ||
+        (cp >= 0x20000U && cp <= 0x3FFFDU))
+        return 2;
+    return 1;
+}
+
 static int64_t utf8_cols_n(const char *s, size_t len) {
     int64_t n = 0;
-    for (size_t i = 0; i < len; i++) {
-        if (((unsigned char)s[i] & 0xC0U) != 0x80U) n++;
+    size_t i = 0;
+    while (i < len) {
+        size_t step = 0;
+        uint32_t cp = utf8_decode_cp(s + i, len - i, &step);
+        n += cp_display_width(cp);
+        i += step;
     }
     return n;
 }
 
 static int64_t utf8_cols(const char *s) {
-    int64_t n = 0;
-    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
-        if ((*p & 0xC0U) != 0x80U) n++;
-    }
-    return n;
+    return s ? utf8_cols_n(s, strlen(s)) : 0;
 }
 
 static size_t utf8_take_cols_len(const char *s, size_t len, int64_t max_cols) {
@@ -77,22 +186,21 @@ static size_t utf8_take_cols_len(const char *s, size_t len, int64_t max_cols) {
     int64_t cols = 0;
     size_t i = 0;
     while (i < len) {
-        if (((unsigned char)s[i] & 0xC0U) != 0x80U) {
-            if (cols >= max_cols) break;
-            cols++;
-        }
-        i++;
+        size_t step = 0;
+        uint32_t cp = utf8_decode_cp(s + i, len - i, &step);
+        int64_t w = cp_display_width(cp);
+        if (w > 0 && cols + w > max_cols) break;
+        cols += w;
+        i += step;
     }
     return i;
 }
 
 static int64_t permille_of(int64_t part, int64_t total) {
     if (part < 0 || total <= 0) return -1;
-    /* int64 fast path; __int128 only for huge byte counts (software
-     * division on arm64). Identical result either way. */
-    int64_t p = part <= INT64_MAX / 1000
-                    ? part * 1000 / total
-                    : (int64_t)((__int128)part * 1000 / total);
+    if (part >= total) return 1000;
+    if (part <= INT64_MAX / 1000) return part * 1000 / total;
+    int64_t p = (int64_t)(((double)part * 1000.0) / (double)total);
     return p > 1000 ? 1000 : p;
 }
 
@@ -248,7 +356,7 @@ static bool line_can_fit(const Line *l, int64_t cols) {
     return l->max_cols <= 0 || l->cols + cols <= l->max_cols;
 }
 
-static void line_span(Line *l, bool color, bool light, uint32_t hex, bool bold, bool dim, const char *text) {
+static void line_span(Line *l, bool color, bool light, ColorDepth depth, uint32_t hex, bool bold, bool dim, const char *text) {
     if (!text || text[0] == '\0') return;
     size_t slen = strlen(text);
     int64_t span_cols = utf8_cols_n(text, slen);
@@ -276,7 +384,7 @@ static void line_span(Line *l, bool color, bool light, uint32_t hex, bool bold, 
             l->style_bold != bold) {
             if (l->style_kind == 3 || (l->style_bold && !bold))
                 sb_puts(&sb, "\x1b[0m");
-            const char *esc = ink_escape(hex, bold, light);
+            const char *esc = ink_escape(hex, bold, light, depth);
             if (esc) sb_puts(&sb, esc);
             l->style_kind = 1;
             l->style_hex = hex;
@@ -306,11 +414,11 @@ static void line_span(Line *l, bool color, bool light, uint32_t hex, bool bold, 
     l->cols += span_cols;
 }
 
-static inline void line_dim(Line *l, const TuiState *s, const char *t) { line_span(l, s->color, s->light_theme, INK_MUTED, false, !s->light_theme, t); }
-static inline void line_val(Line *l, const TuiState *s, const char *t) { line_span(l, s->color, s->light_theme, INK_TEXT, false, false, t); }
-static inline void line_pri(Line *l, const TuiState *s, const char *t) { line_span(l, s->color, s->light_theme, INK_TEXT, true, false, t); }
-static inline void line_trk(Line *l, const TuiState *s, const char *t) { line_span(l, s->color, s->light_theme, INK_TRACK, false, !s->light_theme, t); }
-static inline void line_acc(Line *l, const TuiState *s, uint32_t hex, bool bold, const char *t) { line_span(l, s->color, s->light_theme, hex, bold, false, t); }
+static inline void line_dim(Line *l, const TuiState *s, const char *t) { line_span(l, s->color, s->light_theme, s->color_depth, INK_MUTED, false, !s->light_theme, t); }
+static inline void line_val(Line *l, const TuiState *s, const char *t) { line_span(l, s->color, s->light_theme, s->color_depth, INK_TEXT, false, false, t); }
+static inline void line_pri(Line *l, const TuiState *s, const char *t) { line_span(l, s->color, s->light_theme, s->color_depth, INK_TEXT, true, false, t); }
+static inline void line_trk(Line *l, const TuiState *s, const char *t) { line_span(l, s->color, s->light_theme, s->color_depth, INK_TRACK, false, !s->light_theme, t); }
+static inline void line_acc(Line *l, const TuiState *s, uint32_t hex, bool bold, const char *t) { line_span(l, s->color, s->light_theme, s->color_depth, hex, bold, false, t); }
 
 /* Atomically append label + value only if both fit on the line. */
 static bool line_append_kv(Line *l, const TuiState *s, const char *label,
@@ -1479,25 +1587,32 @@ static bool env_present(const char *name) {
     return v && v[0] != '\0';
 }
 
-static bool env_equals(const char *name, const char *expected) {
-    const char *v = getenv(name);
-    return v && strcmp(v, expected) == 0;
+bool parse_colorfgbg_light(const char *v) {
+    if (!v || v[0] == '\0') return false;
+    const char *semi = strrchr(v, ';');
+    const char *bg = semi ? semi + 1 : v;
+    if (bg[0] < '0' || bg[0] > '9') return false;
+    char *end = NULL;
+    errno = 0;
+    long idx = strtol(bg, &end, 10);
+    if (errno != 0 || end == bg || *end != '\0') return false;
+    return idx >= 7 && idx <= 15;
 }
 
 static bool detect_light_theme(ThemeMode mode) {
     if (mode == THEME_LIGHT) return true;
     if (mode == THEME_DARK) return false;
-    const char *v = getenv("COLORFGBG");
-    if (!v || v[0] == '\0') return false;
-    const char *semi = strrchr(v, ';');
-    const char *bg = semi ? semi + 1 : v;
-    if (bg[0] < '0' || bg[0] > '9') return false;
-    int idx = atoi(bg);
-    return idx >= 7 && idx <= 15;
+    return parse_colorfgbg_light(getenv("COLORFGBG"));
 }
 
 int run_tui(SampleMask mode, bool diag, int64_t interval_s, bool compact,
             GlyphMode glyph_mode, ThemeMode theme_mode) {
+    const char *term = getenv("TERM");
+    if (!term || term[0] == '\0' || strcmp(term, "dumb") == 0) {
+        fprintf(stderr, "m4-monitor: TUI requires an ANSI-capable terminal (TERM=%s; use --snapshot or --json)\n",
+                (term && term[0]) ? term : "unset");
+        return 1;
+    }
     if (!term_is_tty()) {
         fprintf(stderr, "m4-monitor: TUI requires an interactive terminal (use --snapshot or --json)\n");
         return 1;
@@ -1507,8 +1622,7 @@ int run_tui(SampleMask mode, bool diag, int64_t interval_s, bool compact,
         return 1;
     }
 
-    bool dumb = env_equals("TERM", "dumb");
-    bool no_color = env_present("NO_COLOR") || dumb;
+    bool no_color = env_present("NO_COLOR");
     bool remote = env_present("SSH_CONNECTION") || env_present("SSH_TTY");
 
     TuiState state;
@@ -1519,8 +1633,9 @@ int run_tui(SampleMask mode, bool diag, int64_t interval_s, bool compact,
     state.diag = diag;
     if (glyph_mode == GLYPH_UNICODE) state.ascii = false;
     else if (glyph_mode == GLYPH_ASCII) state.ascii = true;
-    else state.ascii = dumb || remote;
+    else state.ascii = remote;
     state.color = !no_color;
+    state.color_depth = detect_color_depth(getenv("COLORTERM"), getenv("TERM_PROGRAM"), term);
     state.light_theme = detect_light_theme(theme_mode);
 
     refresh_tui_state(&state);
@@ -1533,9 +1648,9 @@ int run_tui(SampleMask mode, bool diag, int64_t interval_s, bool compact,
     bool dirty = true;
     int64_t next_early_ms = 0;
     while (!term_interrupted()) {
-        if (term_resized()) {
+        if (term_check_suspend() || term_resized()) {
             dirty = true;
-            prev_len = 0; /* shape change: full redraw once */
+            prev_len = 0; /* shape/screen change: full redraw once */
         }
 
         if (dirty) {

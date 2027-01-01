@@ -22,6 +22,13 @@ int main(int argc, char **argv) {
 
     for (int i = 1; i < argc; i++) {
         const char *arg = argv[i];
+        if (strcmp(arg, "--") == 0) {
+            if (i + 1 < argc) {
+                fprintf(stderr, "m4-monitor: unexpected operand: %s\n", argv[i + 1]);
+                return 2;
+            }
+            break;
+        }
         if (strncmp(arg, "--interval=", 11) == 0) {
             const char *raw = arg + 11;
             int64_t parsed = parse_interval_s(raw);
@@ -132,7 +139,14 @@ int main(int argc, char **argv) {
     sb_init(&out, out_raw, capacity);
     if (json) snapshot_json(&snap, &out);
     else snapshot_text(&snap, &out);
-    bool ok = out.len < capacity - 1 && fwrite(out.data, 1, out.len, stdout) == out.len;
+    bool ok = true;
+    if (out.len >= capacity - 1) {
+        fprintf(stderr, "m4-monitor: snapshot output exceeded buffer capacity\n");
+        ok = false;
+    } else if (fwrite(out.data, 1, out.len, stdout) != out.len || fflush(stdout) != 0) {
+        fprintf(stderr, "m4-monitor: failed to write output\n");
+        ok = false;
+    }
     free(out_raw);
     free(inventory);
     return ok ? 0 : 1;

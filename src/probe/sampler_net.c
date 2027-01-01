@@ -51,8 +51,9 @@ static void refresh_ips(void) {
         if (p->ifa_addr->sa_family != AF_INET) continue;
         if ((p->ifa_flags & IFF_UP) == 0) continue;
         char host[64] = "";
-        struct sockaddr_in *sin = (struct sockaddr_in *)p->ifa_addr;
-        if (!inet_ntop(AF_INET, &sin->sin_addr, host, sizeof(host))) continue;
+        struct sockaddr_in sin;
+        memcpy(&sin, p->ifa_addr, sizeof(sin));
+        if (!inet_ntop(AF_INET, &sin.sin_addr, host, sizeof(host))) continue;
         int ll = strncmp(host, "169.254.", 8) == 0;
         if (eth_name[0] && strcmp(p->ifa_name, eth_name) == 0 &&
             (eth_best[0] == '\0' || (eth_ll && !ll))) {
