@@ -33,7 +33,8 @@ final class DashboardController: ZeroKitPageController {
     private var downHistory: [Float] = []
     private var upHistory: [Float] = []
 
-    private var assertionID: IOPMAssertionID = kIOPMNullAssertionID
+    private static let nullAssertionID = IOPMAssertionID(kIOPMNullAssertionID)
+    private var assertionID: IOPMAssertionID = DashboardController.nullAssertionID
     private var keepAwakeActive: Bool = false
 
     private let headerHeightPt: CGFloat = 86
@@ -94,14 +95,14 @@ final class DashboardController: ZeroKitPageController {
         if keepAwakeActive {
             releaseKeepAwake()
         } else {
-            var newID: IOPMAssertionID = kIOPMNullAssertionID
+            var newID: IOPMAssertionID = Self.nullAssertionID
             let ret = IOPMAssertionCreateWithName(
                 kIOPMAssertionTypePreventUserIdleSystemSleep as CFString,
                 IOPMAssertionLevel(kIOPMAssertionLevelOn),
                 "M4Dashboard keeping Mac awake" as CFString,
                 &newID
             )
-            if ret == kIOReturnSuccess && newID != kIOPMNullAssertionID {
+            if ret == kIOReturnSuccess && newID != Self.nullAssertionID {
                 assertionID = newID
                 keepAwakeActive = true
             } else {
@@ -112,12 +113,12 @@ final class DashboardController: ZeroKitPageController {
     }
 
     private func releaseKeepAwake() {
-        if assertionID != kIOPMNullAssertionID {
+        if assertionID != Self.nullAssertionID {
             let ret = IOPMAssertionRelease(assertionID)
             if ret != kIOReturnSuccess {
                 fputs(String(format: "M4Dashboard: IOPMAssertionRelease failed (0x%x)\n", ret), stderr)
             }
-            assertionID = kIOPMNullAssertionID
+            assertionID = Self.nullAssertionID
         }
         keepAwakeActive = false
     }
