@@ -219,7 +219,6 @@ final class SnapshotPoller {
     private var pending: (@MainActor (Result<MonitorSnapshot, Error>) -> Void)?
     private var timeout: Task<Void, Never>?
     private let reader = DispatchQueue(label: "io.github.mun1r.m4-dashboard.reader", qos: .utility)
-    private let maxSamples = 60
     // Preserve completed bytes across a child restart, without estimating
     // traffic during an outage. Each child reports cumulative values.
     private struct SessionBytes {
@@ -374,10 +373,53 @@ final class SnapshotPoller {
         output = nil
     }
 
-    func append<T>(_ value: T, to ring: inout [T]) {
-        ring.append(value)
-        if ring.count > maxSamples {
-            ring.removeFirst(ring.count - maxSamples)
+}
+
+enum HistoryMetric: Int, CaseIterable {
+    case cpu, gpu, memory, network
+
+    var title: String {
+        switch self {
+        case .cpu: "CPU"
+        case .gpu: "GPU"
+        case .memory: "Memory"
+        case .network: "Network"
         }
+    }
+
+    var action: String { "metric.\(rawValue)" }
+
+    func reading(_ snapshot: MonitorSnapshot?) -> Double? {
+        let value: Double?
+        switch self {
+        case .cpu: value = snapshot?.cpu_percent
+        case .gpu: value = snapshot?.gpu_percent
+        case .memory: value = snapshot?.memory_used_bytes.map { Double($0) }
+        case .network: value = snapshot?.network_down_bps.map { Double($0) }
+        }
+        guard let value, value.isFinite, value >= 0 else { return nil }
+        return self == .cpu || self == .gpu ? min(100, value) : value
+    }
+
+    func format(_ value: Double?) -> String {
+        guard let value, value.isFinite, value >= 0 else { return "--" }
+        if self == .cpu || self == .gpu { return MonitorFormat.percent(value) }
+        let bytes = Int64(exactly: value.rounded()) ?? Int64.max
+        return self == .network ? MonitorFormat.rate(bytes) : MonitorFormat.bytes(bytes)
+    }
+}
+
+struct MetricHistory {
+    private(set) var samples: [(time: Date, value: Double)] = []
+    var average: Double? {
+        guard !samples.isEmpty else { return nil }
+        return samples.reduce(0) { $0 + $1.value } / Double(samples.count)
+    }
+    var peak: Double? { samples.map(\.value).max() }
+
+    mutating func record(_ value: Double?, at time: Date) {
+        guard let value, value.isFinite, value >= 0 else { return }
+        samples.append((time, value))
+        if samples.count > 60 { samples.removeFirst() }
     }
 }

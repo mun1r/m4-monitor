@@ -18,6 +18,25 @@ struct DashboardStreamTest {
         precondition(MonitorFormat.swap(used: 0, total: 0) == "Swap: Not allocated")
         precondition(MonitorFormat.swap(used: nil, total: nil) == "Swap: --")
         precondition(MonitorFormat.swap(used: 0, total: 1024) == "Swap: 0 B / 1.0 KiB")
+        var history = MetricHistory()
+        let start = Date(timeIntervalSince1970: 0)
+        for invalid in [nil, -1, Double.nan, Double.infinity] {
+            history.record(invalid, at: start)
+        }
+        precondition(history.average == nil && history.peak == nil)
+        history.record(100, at: start)
+        history.record(0, at: start.addingTimeInterval(2))
+        precondition(history.average == 50 && history.peak == 100)
+        for i in 1...59 {
+            history.record(Double(i), at: start.addingTimeInterval(Double(i + 1) * 2))
+        }
+        precondition(history.samples.count == 60 && history.samples.first?.time == start.addingTimeInterval(2))
+        precondition(history.average == 29.5 && history.peak == 59)
+        precondition(HistoryMetric.cpu.format(12.5) == "12.5%")
+        precondition(HistoryMetric.memory.format(1073741824) == "1.0 GiB")
+        precondition(HistoryMetric.network.format(1024) == "1.0 KiB/s")
+        precondition(HistoryMetric.gpu.format(nil) == "--")
+
         let poller = SnapshotPoller()
         defer { poller.stop() }
         let first = try await sample(poller)
