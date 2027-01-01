@@ -6,7 +6,9 @@ It reads and decodes `m4-monitor --json-stream --on-demand` on a background queu
 
 ## Build and Run (macOS 14+)
 
-First install `m4-monitor` from the repository root (`./install.sh`), then:
+Open `Nadi.app` from Finder or Spotlight. The app includes its own sampler and icon. To install the standalone app from source, run `make install-nadi` from the repository root with Swift 6. The default destination is `~/Applications`. Set `NADI_APP_DIR` to override it. Use `make uninstall-nadi` to remove it.
+
+For development without the app bundle, first install `m4-monitor` from the repository root (`./install.sh`), then:
 
 ```sh
 cd dashboard
@@ -18,7 +20,7 @@ Set `M4_MONITOR_BIN=/path/to/m4-monitor` if the binary is not in `~/.local/bin/m
 
 ## Sampling
 
-Reinstall the CLI together with the dashboard. An older binary that only knows `--json` cannot serve the stream. The dashboard requests one sample every two seconds. Pause stops requests and keeps the same process alive. Refreshes during an outstanding request are skipped. There is an eight-second deadline, after which the next tick can start a new sampler. Session totals retain the last successful counts across restarts. Traffic while disconnected cannot be reconstructed.
+The packaged app uses its embedded CLI. For development, reinstall the CLI together with the dashboard. An older binary that only knows `--json` cannot serve the stream. The dashboard requests one sample every two seconds. Pause stops requests and keeps the same process alive. Refreshes during an outstanding request are skipped. There is an eight-second deadline, after which the next tick can start a new sampler. Session totals retain the last successful counts across restarts. Traffic while disconnected cannot be reconstructed.
 
 The charts show the last 60 available readings, equally spaced by sample, with the elapsed time from first to last. Inventory refreshes at most every 30 seconds. For sensor intervals and pause gaps see the [guide](../docs/guide.md).
 

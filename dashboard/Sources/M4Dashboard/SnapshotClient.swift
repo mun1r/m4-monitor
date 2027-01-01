@@ -244,6 +244,10 @@ final class SnapshotPoller {
 
     static func resolveBinaryPath() -> String? {
         let fm = FileManager.default
+        if Bundle.main.bundleIdentifier == "io.github.mun1r.nadi" {
+            let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/m4-monitor").path
+            return fm.isExecutableFile(atPath: helper) ? helper : nil
+        }
         let home = fm.homeDirectoryForCurrentUser.path
         let cwd = fm.currentDirectoryPath
         let candidates = [

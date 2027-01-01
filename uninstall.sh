@@ -23,4 +23,5 @@ if [ "$(uname -s)" = "Darwin" ]; then
         rm -rf "$EMBER_APP"
         echo "Removed $EMBER_APP"
     fi
+    sh "$(dirname "$0")/dashboard/bundle.sh" uninstall "${NADI_APP_DIR:-${EMBER_APP_DIR:-$HOME/Applications}}"
 fi

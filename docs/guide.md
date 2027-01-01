@@ -4,7 +4,7 @@
 
 On macOS, install Xcode Command Line Tools. On Linux, use Make and a C11 compiler with sanitizer and LTO support, such as GCC.
 
-Run `./install.sh` from the repository root. It runs the tests with AddressSanitizer and UndefinedBehaviorSanitizer, builds the optimized binary, checks its version and installs it in `~/.local/bin`. Add that directory to your PATH or use the full path. On macOS, `./install.sh` also builds and installs `Ember.app` in `~/Applications` (set `EMBER_APP_DIR` to override). Run `./uninstall.sh` to remove the binary (and `Ember.app` on macOS). Set `M4_MONITOR_PREFIX` to the same custom binary directory for both scripts.
+Run `./install.sh` from the repository root. It runs the tests with AddressSanitizer and UndefinedBehaviorSanitizer, builds the optimized binary, checks its version and installs it in `~/.local/bin`. Add that directory to your PATH or use the full path. On macOS, `./install.sh` also builds and installs `Ember.app` and `Nadi.app` (macOS 14+, Swift 6, network access to fetch ZeroKit) in `~/Applications` (set `EMBER_APP_DIR` to override both or `NADI_APP_DIR` for Nadi alone, or use `INSTALL_NADI=0` to skip Nadi). Run `./uninstall.sh` to remove the binary (and both apps on macOS). Set `M4_MONITOR_PREFIX` to the same custom binary directory for both scripts.
 
 For local development, use `make test`, then `make` and `./build/m4-monitor`. Run `make clean` to remove build artifacts.
 
@@ -75,6 +75,7 @@ Launch it from the shell (or Finder/Spotlight once indexed):
 open "$HOME/Applications/Ember.app"
 ```
 
+- **Launch from Ember.** Open Nadi (⌘N) opens the standalone dashboard. Open m4-monitor in Terminal (⌘T) starts the bundled TUI without shell setup. Press q to exit the TUI.
 - **Indicator (Apple HIG).** Template SF Symbol with `appearsDisabled`: dimmed outline (`cup.and.saucer`) when Off, solid filled cup (`cup.and.saucer.fill`) when keeping the system awake, solid sun (`sun.max.fill`) when also keeping the display awake.
 - **Compact menu.** Left- or right-click opens the same menu: **Keep Awake ▸** (`Off`, `15m`–`8h`, `Until Disabled`, `Custom…`, `System Only` / `System & Display`), **Menu Bar ▸** (`Show Countdown`, `Show Metrics`), a compact 2-line system summary (CPU/RAM and Thermal/Fan/LPM/Watts, sampled off the main thread), **Ember `<version>`**, and **Quit Ember** (`⌘Q`).
 - **Assertions and timers.** `System Only` uses IOKit `PreventUserIdleSystemSleep`; `System & Display` uses `PreventUserIdleDisplaySleep` (verify while active with `pmset -g assertions`). `Custom…` accepts `45m`, `1h 30m`, `2.5h`, `1d 2h`, `1:30`, `90s`, or bare minutes like `90` (up to 7 days).

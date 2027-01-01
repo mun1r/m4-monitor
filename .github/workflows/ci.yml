@@ -26,7 +26,7 @@ jobs:
       - name: Build, install and test CLI
         run: |
           export M4_MONITOR_PREFIX="$RUNNER_TEMP/bin" EMBER_APP_DIR="$RUNNER_TEMP/Applications"
-          ./install.sh
+          INSTALL_NADI=0 ./install.sh
           cli="$M4_MONITOR_PREFIX/m4-monitor"
           python3 test/stream_test.py "$cli"
           "$cli" --version
@@ -47,6 +47,8 @@ jobs:
           test -s "$RUNNER_TEMP/Ember.iconset/icon_512x512@2x.png"
 
   dashboard-macos:
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
     name: macOS dashboard (ZeroKit)
     runs-on: macos-26
     steps:
@@ -56,9 +58,27 @@ jobs:
           make all
           swiftc -swift-version 6 dashboard/Sources/M4Dashboard/SnapshotClient.swift test/dashboard_stream.swift -o build/dashboard-test
           M4_MONITOR_BIN="$PWD/build/m4-monitor" build/dashboard-test
-          cd dashboard
-          swift build
-          inspect() { swift run --skip-build M4Dashboard --agent-inspect --assert-invariants "$@"; }
+          make install-nadi NADI_APP_DIR="$RUNNER_TEMP/Applications"
+          make install-menubar EMBER_APP_DIR="$RUNNER_TEMP/Applications"
+          cd "$RUNNER_TEMP"
+          app="$PWD/Applications/Nadi.app"
+          iconutil -c iconset "$app/Contents/Resources/Nadi.icns" -o Nadi.iconset
+          test -s Nadi.iconset/icon_512x512@2x.png
+          "$app/Contents/Helpers/m4-monitor" --json | python3 -m json.tool >/dev/null
+          inspect() { "$app/Contents/MacOS/Nadi" --agent-inspect --assert-invariants "$@"; }
           inspect
           inspect --dark --size 820x580
           inspect --light --size 820x580 --actions '[{"op":"key","key":"2"}]'
+          ember="$PWD/Applications/Ember.app"
+          "$ember/Contents/Helpers/m4-monitor" --version
+          "$ember/Contents/MacOS/ember" --version
+          codesign --force --sign - "$ember/Contents/Helpers/m4-monitor"
+          codesign --force --sign - "$ember"
+          codesign --verify --deep --strict "$ember"
+          ditto -c -k --keepParent "$ember" "$GITHUB_WORKSPACE/build/Ember.zip"
+          ditto -c -k --keepParent "$app" "$GITHUB_WORKSPACE/build/Nadi.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nadi-macOS-arm64
+          path: build/*.zip
+          if-no-files-found: error
