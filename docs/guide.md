@@ -58,3 +58,18 @@ Run `m4-monitor --json` or `m4-monitor --snapshot`. The `inventory` object is co
 - [XNU](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_descrip.c) exposes system-wide open file objects through `kern.num_files`. Multiple descriptors can share one object.
 
 Only `--snapshot --serial` or `--json --serial` requests the platform serial number. Review reports before sharing. IP addresses, DNS, gateways and volume names can identify your network or device even when the serial is omitted.
+
+## Keep Awake menu bar app (macOS)
+
+On macOS, `./install.sh` (or `make menubar && make install-menubar`) builds and installs **Ember** (`Ember.app`, no Dock icon) into `~/Applications`. Override the directory with `EMBER_APP_DIR`.
+
+Launch it from the shell (or Finder/Spotlight once indexed):
+
+```sh
+open "$HOME/Applications/Ember.app"
+```
+
+- **Indicator (Apple HIG).** Template SF Symbol with `appearsDisabled`: dimmed outline (`cup.and.saucer`) when Off, solid filled cup (`cup.and.saucer.fill`) when keeping the system awake, solid sun (`sun.max.fill`) when also keeping the display awake.
+- **Compact menu.** Left- or right-click opens the same menu: **Keep Awake ▸** (`Off`, `15m`–`8h`, `Until Disabled`, `Custom…`, `System Only` / `System & Display`), **Menu Bar ▸** (`Show Countdown`, `Show Metrics`), a compact 2-line system summary (CPU/RAM and Thermal/Fan/LPM/Watts, sampled off the main thread), **Ember `<version>`**, and **Quit Ember** (`⌘Q`).
+- **Idle behavior.** No repeating timer runs while inactive with menu closed and bar metrics off. The bundled binary supports `--help` and `--version` without opening AppKit.
+

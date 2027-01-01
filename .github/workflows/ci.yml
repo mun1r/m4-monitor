@@ -24,7 +24,7 @@ jobs:
       - name: Run ASan/UBSan tests, build with LTO, and install
         shell: bash
         run: |
-          M4_MONITOR_PREFIX="$RUNNER_TEMP/bin" ./install.sh
+          M4_MONITOR_PREFIX="$RUNNER_TEMP/bin" EMBER_APP_DIR="$RUNNER_TEMP/Applications" ./install.sh
 
       - name: Smoke test CLI
         shell: bash
@@ -36,3 +36,11 @@ jobs:
             echo "ERROR: --snapshot --compact should have failed" >&2
             exit 1
           fi
+
+      - name: Smoke test Ember menu bar app (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          "$RUNNER_TEMP/Applications/Ember.app/Contents/MacOS/ember" --version
+          "$RUNNER_TEMP/Applications/Ember.app/Contents/MacOS/ember" --help >/dev/null
+          plutil -lint "$RUNNER_TEMP/Applications/Ember.app/Contents/Info.plist"

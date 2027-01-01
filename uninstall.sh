@@ -10,3 +10,11 @@ if [ -e "$TARGET" ]; then
 else
     echo "Not installed at $TARGET"
 fi
+
+if [ "$(uname -s)" = "Darwin" ]; then
+    EMBER_APP="${EMBER_APP_DIR:-$HOME/Applications}/Ember.app"
+    if [ -e "$EMBER_APP" ]; then
+        rm -rf "$EMBER_APP"
+        echo "Removed $EMBER_APP"
+    fi
+fi

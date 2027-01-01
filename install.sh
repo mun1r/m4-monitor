@@ -15,3 +15,10 @@ make CC="$CC" test
 make CC="$CC" all
 ./build/m4-monitor --version
 make CC="$CC" PREFIX="$PREFIX" install
+
+if [ "$(uname -s)" = "Darwin" ]; then
+    EMBER_APP_DIR="${EMBER_APP_DIR:-$HOME/Applications}"
+    make CC="$CC" menubar
+    "./build/Ember.app/Contents/MacOS/ember" --version
+    make CC="$CC" EMBER_APP_DIR="$EMBER_APP_DIR" install-menubar
+fi
