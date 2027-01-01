@@ -61,8 +61,8 @@ static dispatch_source_t make_terminate_signal_source(int sig) {
 @property (nonatomic, strong) NSMenuItem *customItem;
 @property (nonatomic, strong) NSMenuItem *modeSystemItem;
 @property (nonatomic, strong) NSMenuItem *modeDisplayItem;
-@property (nonatomic, strong) NSMenuItem *metricsLine1Item;
-@property (nonatomic, strong) NSMenuItem *metricsLine2Item;
+@property (nonatomic, strong) NSTextField *metricsLine1Label;
+@property (nonatomic, strong) NSTextField *metricsLine2Label;
 @property (nonatomic, strong) NSMenuItem *versionItem;
 @property (nonatomic, strong) NSMenuItem *showCountdownItem;
 @property (nonatomic, strong) NSMenuItem *showMetricsItem;
@@ -119,7 +119,10 @@ static dispatch_source_t make_terminate_signal_source(int sig) {
 
 - (void)releaseAssertion {
     if (_assertionID != kIOPMNullAssertionID) {
-        IOPMAssertionRelease(_assertionID);
+        IOReturn ret = IOPMAssertionRelease(_assertionID);
+        if (ret != kIOReturnSuccess) {
+            fprintf(stderr, "ember: IOPMAssertionRelease failed (0x%x)\n", (unsigned int)ret);
+        }
         _assertionID = kIOPMNullAssertionID;
     }
 }
@@ -139,7 +142,12 @@ static dispatch_source_t make_terminate_signal_source(int sig) {
     }
     IOPMAssertionID oldID = _assertionID;
     _assertionID = newID;
-    if (oldID != kIOPMNullAssertionID) IOPMAssertionRelease(oldID);
+    if (oldID != kIOPMNullAssertionID) {
+        IOReturn relRet = IOPMAssertionRelease(oldID);
+        if (relRet != kIOReturnSuccess) {
+            fprintf(stderr, "ember: IOPMAssertionRelease failed (0x%x)\n", (unsigned int)relRet);
+        }
+    }
     return YES;
 }
 
@@ -193,16 +201,19 @@ static dispatch_source_t make_terminate_signal_source(int sig) {
     });
 }
 
-/* Use labelColor on disabled rows so AppKit dimming on Liquid Glass stays legible. */
-- (void)setMetricTitle:(NSString *)text onItem:(NSMenuItem *)item {
-    if ([item.title isEqualToString:text]) return;
-    item.title = text;
-    item.attributedTitle = [[NSAttributedString alloc]
-        initWithString:text
-            attributes:@{
-                NSFontAttributeName: [NSFont monospacedDigitSystemFontOfSize:12.0 weight:NSFontWeightRegular],
-                NSForegroundColorAttributeName: [NSColor labelColor]
-            }];
+/* Attach read-only NSTextField views so AppKit does not dim metric text on Liquid Glass. */
+- (NSTextField *)attachMetricLabelToItem:(NSMenuItem *)item
+                                   width:(CGFloat)width
+                                    font:(NSFont *)font {
+    NSTextField *label = [NSTextField labelWithString:@""];
+    label.font = font;
+    label.textColor = [NSColor labelColor];
+    label.lineBreakMode = NSLineBreakByTruncatingTail;
+    label.frame = NSMakeRect(14.0, 2.0, width - 28.0, 16.0);
+    NSView *container = [[NSView alloc] initWithFrame:NSMakeRect(0.0, 0.0, width, 20.0)];
+    [container addSubview:label];
+    item.view = container;
+    return label;
 }
 
 - (NSMenuItem *)makeItem:(NSString *)title
@@ -270,11 +281,17 @@ static dispatch_source_t make_terminate_signal_source(int sig) {
 
     [self.menu addItem:[NSMenuItem separatorItem]];
 
-    self.metricsLine1Item = [[NSMenuItem alloc] initWithTitle:@"" action:nil keyEquivalent:@""];
-    self.metricsLine2Item = [[NSMenuItem alloc] initWithTitle:@"" action:nil keyEquivalent:@""];
-    self.metricsLine1Item.enabled = self.metricsLine2Item.enabled = NO;
-    [self.menu addItem:self.metricsLine1Item];
-    [self.menu addItem:self.metricsLine2Item];
+    NSMenuItem *line1Item = [[NSMenuItem alloc] initWithTitle:@"" action:nil keyEquivalent:@""];
+    NSMenuItem *line2Item = [[NSMenuItem alloc] initWithTitle:@"" action:nil keyEquivalent:@""];
+    line1Item.enabled = line2Item.enabled = NO;
+    self.metricsLine1Label = [self attachMetricLabelToItem:line1Item
+                                                     width:self.menu.minimumWidth
+                                                      font:metricFont];
+    self.metricsLine2Label = [self attachMetricLabelToItem:line2Item
+                                                     width:self.menu.minimumWidth
+                                                      font:metricFont];
+    [self.menu addItem:line1Item];
+    [self.menu addItem:line2Item];
 
     [self.menu addItem:[NSMenuItem separatorItem]];
 
@@ -382,10 +399,14 @@ static dispatch_source_t make_terminate_signal_source(int sig) {
     if (self.showCountdownItem.state != cdState) self.showCountdownItem.state = cdState;
     if (self.showMetricsItem.state != metState) self.showMetricsItem.state = metState;
 
-    [self setMetricTitle:[NSString stringWithUTF8String:_metrics.line1] ?: @"CPU -- \xc2\xb7 RAM --"
-                  onItem:self.metricsLine1Item];
-    [self setMetricTitle:[NSString stringWithUTF8String:_metrics.line2] ?: @"Thermal --"
-                  onItem:self.metricsLine2Item];
+    NSString *line1 = [NSString stringWithUTF8String:_metrics.line1] ?: @"CPU -- \xc2\xb7 RAM --";
+    NSString *line2 = [NSString stringWithUTF8String:_metrics.line2] ?: @"Thermal --";
+    if (![self.metricsLine1Label.stringValue isEqualToString:line1]) {
+        self.metricsLine1Label.stringValue = line1;
+    }
+    if (![self.metricsLine2Label.stringValue isEqualToString:line2]) {
+        self.metricsLine2Label.stringValue = line2;
+    }
 
     if (self.assertionError.length > 0) {
         NSString *errTitle = [@"Error: " stringByAppendingString:self.assertionError];
@@ -434,6 +455,7 @@ static dispatch_source_t make_terminate_signal_source(int sig) {
             (strongSelf.lastSampleMs == 0 || nowMs - strongSelf.lastSampleMs >= 2000)) {
             [strongSelf sampleMetricsAsync:NO];
         }
+        /* Skip button mutations while menu tracks to avoid macOS 27 flicker; menuDidClose: resyncs. */
         if (strongSelf.menuOpen) {
             [strongSelf updateMenuItemsAtMs:nowMs];
             if (expired) [strongSelf updateStatusButtonAtMs:nowMs];
@@ -546,6 +568,7 @@ static dispatch_source_t make_terminate_signal_source(int sig) {
 - (void)menuDidClose:(NSMenu *)menu {
     if (menu != self.menu) return;
     _menuOpen = NO;
+    [self updateStatusButtonAtMs:monotonic_ms()];
     [self syncTimer];
 }
 

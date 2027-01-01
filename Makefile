@@ -107,6 +107,13 @@ menubar: build/ember src/menubar/Info.plist.in
 
 install-menubar: menubar
 	@mkdir -p "$(DESTDIR)$(EMBER_APP_DIR)"
+	@if [ -e "$(DESTDIR)$(EMBER_APP_DIR)/Ember.app" ]; then \
+		bid="$$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$(DESTDIR)$(EMBER_APP_DIR)/Ember.app/Contents/Info.plist" 2>/dev/null || true)"; \
+		if [ "$$bid" != "io.github.mun1r.ember" ]; then \
+			echo "Refusing to overwrite non-Ember app at $(DESTDIR)$(EMBER_APP_DIR)/Ember.app" >&2; \
+			exit 1; \
+		fi; \
+	fi
 	@rm -rf "$(DESTDIR)$(EMBER_APP_DIR)/.Ember.app.tmp.$$$$"
 	@cp -R "build/Ember.app" "$(DESTDIR)$(EMBER_APP_DIR)/.Ember.app.tmp.$$$$" && \
 		rm -rf "$(DESTDIR)$(EMBER_APP_DIR)/Ember.app" && \
@@ -114,7 +121,14 @@ install-menubar: menubar
 	@echo "Installed $(DESTDIR)$(EMBER_APP_DIR)/Ember.app"
 
 uninstall-menubar:
-	@rm -rf "$(DESTDIR)$(EMBER_APP_DIR)/Ember.app" && echo "Removed $(DESTDIR)$(EMBER_APP_DIR)/Ember.app"
+	@if [ -e "$(DESTDIR)$(EMBER_APP_DIR)/Ember.app" ]; then \
+		bid="$$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$(DESTDIR)$(EMBER_APP_DIR)/Ember.app/Contents/Info.plist" 2>/dev/null || true)"; \
+		if [ "$$bid" != "io.github.mun1r.ember" ]; then \
+			echo "Refusing to remove non-Ember app at $(DESTDIR)$(EMBER_APP_DIR)/Ember.app" >&2; \
+			exit 1; \
+		fi; \
+		rm -rf "$(DESTDIR)$(EMBER_APP_DIR)/Ember.app" && echo "Removed $(DESTDIR)$(EMBER_APP_DIR)/Ember.app"; \
+	fi
 else
 menubar:
 	@echo "Ember.app is macOS-only (AppKit/IOKit)." >&2
