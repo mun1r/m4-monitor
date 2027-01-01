@@ -75,6 +75,7 @@ Launch it from the shell (or Finder/Spotlight once indexed):
 open "$HOME/Applications/Ember.app"
 ```
 
+- **Launch from Ember.** Open Nadi (⌘N) opens the standalone dashboard. Open m4-monitor in Terminal (⌘T) starts the bundled TUI without shell setup. Press q to exit the TUI.
 - **Indicator (Apple HIG).** Template SF Symbol with `appearsDisabled`: dimmed outline (`cup.and.saucer`) when Off, solid filled cup (`cup.and.saucer.fill`) when keeping the system awake, solid sun (`sun.max.fill`) when also keeping the display awake.
 - **Compact menu.** Left- or right-click opens the same menu: **Keep Awake ▸** (`Off`, `15m`–`8h`, `Until Disabled`, `Custom…`, `System Only` / `System & Display`), **Menu Bar ▸** (`Show Countdown`, `Show Metrics`), a compact 2-line system summary (CPU/RAM and Thermal/Fan/LPM/Watts, sampled off the main thread), **Ember `<version>`**, and **Quit Ember** (`⌘Q`).
 - **Assertions and timers.** `System Only` uses IOKit `PreventUserIdleSystemSleep`; `System & Display` uses `PreventUserIdleDisplaySleep` (verify while active with `pmset -g assertions`). `Custom…` accepts `45m`, `1h 30m`, `2.5h`, `1d 2h`, `1:30`, `90s`, or bare minutes like `90` (up to 7 days).

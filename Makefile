@@ -82,12 +82,12 @@ EMBER_APP_DIR ?= $(HOME)/Applications
 NADI_APP_DIR ?= $(HOME)/Applications
 .PHONY: nadi install-nadi uninstall-nadi
 # Keep the bundled helper portable across Macs, independent of local CLI tuning.
-build/nadi-sampler: $(APP_SRCS) $(APPLE_SRC) $(HDRS) Makefile
+build/app-sampler: $(APP_SRCS) $(APPLE_SRC) $(HDRS) Makefile
 	@mkdir -p build
-	$(CC) $(OBJC_CFLAGS) -mmacosx-version-min=14.0 -O2 -c $(APPLE_SRC) -o build/nadi-apple.o
-	$(CC) $(C_CFLAGS) -mmacosx-version-min=14.0 -O2 $(APP_SRCS) build/nadi-apple.o $(filter-out -mmacosx-version-min=%,$(PLATFORM_LDFLAGS)) -o $@
+	$(CC) $(OBJC_CFLAGS) -mmacosx-version-min=14.0 -O2 -c $(APPLE_SRC) -o build/app-apple.o
+	$(CC) $(C_CFLAGS) -mmacosx-version-min=14.0 -O2 $(APP_SRCS) build/app-apple.o $(filter-out -mmacosx-version-min=%,$(PLATFORM_LDFLAGS)) -o $@
 
-nadi: build/nadi-sampler
+nadi: build/app-sampler
 	@sh dashboard/bundle.sh build build "$(AWAKE_VERSION)"
 
 install-nadi: nadi
@@ -114,10 +114,12 @@ build/ember: $(AWAKE_SRCS) $(APPLE_OBJ) build/awake_app.o $(HDRS)
 	@mkdir -p build
 	$(CC) $(C_CFLAGS) $(PLATFORM_CFLAGS) $(OPT_CFLAGS) $(CFLAGS) $(AWAKE_SRCS) $(APPLE_OBJ) build/awake_app.o $(MENUBAR_LDFLAGS) $(OPT_LDFLAGS) $(LDFLAGS) -o $@
 
-menubar: build/ember src/menubar/Info.plist.in src/menubar/Ember.icns
+menubar: build/ember build/app-sampler src/menubar/Info.plist.in src/menubar/Ember.icns
 	@mkdir -p "build/Ember.app/Contents/MacOS"
 	@mkdir -p "build/Ember.app/Contents/Resources"
 	@cp src/menubar/Ember.icns "build/Ember.app/Contents/Resources/Ember.icns"
+	@mkdir -p "build/Ember.app/Contents/Helpers"
+	@install -m 755 build/app-sampler "build/Ember.app/Contents/Helpers/m4-monitor"
 	@cp build/ember "build/Ember.app/Contents/MacOS/ember"
 	@chmod 755 "build/Ember.app/Contents/MacOS/ember"
 	@sed -e 's/@VERSION@/$(AWAKE_VERSION)/g' -e 's/@MIN_MACOS@/$(MACOSX_DEPLOYMENT_TARGET)/g' \

@@ -315,6 +315,10 @@ static dispatch_source_t make_terminate_signal_source(int sig) {
 
     [self.menu addItem:[NSMenuItem separatorItem]];
 
+    [self.menu addItem:[self makeItem:@"Open Nadi" action:@selector(openNadi:) key:@"n" tag:0]];
+    [self.menu addItem:[self makeItem:@"Open m4-monitor in Terminal" action:@selector(openMonitor:) key:@"t" tag:0]];
+    [self.menu addItem:[NSMenuItem separatorItem]];
+
     self.versionItem = [[NSMenuItem alloc] initWithTitle:@"Ember " M4_MONITOR_VERSION
                                                   action:nil keyEquivalent:@""];
     self.versionItem.enabled = NO;
@@ -573,6 +577,51 @@ static dispatch_source_t make_terminate_signal_source(int sig) {
     if (_showMetricsInBar) [self sampleMetricsAsync:NO];
     [self syncTimer];
     [self updateUI];
+}
+
+- (void)showLaunchError:(NSString *)message {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        activate_app_for_dialog();
+        NSAlert *alert = [NSAlert new];
+        alert.messageText = @"Ember could not open the monitor";
+        alert.informativeText = message;
+        [alert runModal];
+    });
+}
+
+- (void)openNadi:(id)sender {
+    (void)sender;
+    NSWorkspace *workspace = NSWorkspace.sharedWorkspace;
+    NSString *identifier = @"io.github.mun1r.nadi";
+    NSURL *url = [NSBundle.mainBundle.bundleURL.URLByDeletingLastPathComponent
+                  URLByAppendingPathComponent:@"Nadi.app"];
+    if (![[NSBundle bundleWithURL:url].bundleIdentifier isEqualToString:identifier]) {
+        url = [workspace URLForApplicationWithBundleIdentifier:identifier];
+    }
+    if (!url) {
+        [self showLaunchError:@"Install Nadi.app in Applications alongside Ember, then try again."];
+        return;
+    }
+    [workspace openApplicationAtURL:url configuration:[NSWorkspaceOpenConfiguration configuration]
+                  completionHandler:^(NSRunningApplication *app, NSError *error) {
+        if (error) [self showLaunchError:error.localizedDescription];
+    }];
+}
+
+- (void)openMonitor:(id)sender {
+    (void)sender;
+    NSWorkspace *workspace = NSWorkspace.sharedWorkspace;
+    NSURL *terminal = [workspace URLForApplicationWithBundleIdentifier:@"com.apple.Terminal"];
+    NSURL *cli = [NSBundle.mainBundle.bundleURL URLByAppendingPathComponent:@"Contents/Helpers/m4-monitor"];
+    if (!terminal || ![NSFileManager.defaultManager isExecutableFileAtPath:cli.path]) {
+        [self showLaunchError:@"Check that Terminal is available and reinstall Ember with its bundled m4-monitor."];
+        return;
+    }
+    [workspace openURLs:@[cli] withApplicationAtURL:terminal
+          configuration:[NSWorkspaceOpenConfiguration configuration]
+      completionHandler:^(NSRunningApplication *app, NSError *error) {
+        if (error) [self showLaunchError:error.localizedDescription];
+    }];
 }
 
 - (void)quitApp:(id)sender {

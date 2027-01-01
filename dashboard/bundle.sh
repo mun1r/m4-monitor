@@ -36,7 +36,7 @@ if [ "$1" = build ]; then
     sed "s/@VERSION@/$3/g" dashboard/Info.plist.in > "$c/Info.plist"
     plutil -lint "$c/Info.plist"
     install -m 755 "$bin/M4Dashboard" "$c/MacOS/Nadi"
-    install -m 755 build/nadi-sampler "$c/Helpers/m4-monitor"
+    install -m 755 build/app-sampler "$c/Helpers/m4-monitor"
     cp dashboard/Nadi.icns NOTICE LICENSE "$c/Resources/"
     cp dashboard/.build/checkouts/ZeroKit/LICENSE "$c/Resources/ZeroKit-LICENSE"
     for resource in "$bin"/*.bundle; do
