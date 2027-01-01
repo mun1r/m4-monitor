@@ -26,10 +26,16 @@ final class DashboardController: ZeroKitPageController {
     private var activeTheme: Theme = .apple
     private var snapshot: MonitorSnapshot?
     private var errorMessage: String?
-    private var paused: Bool = false
+    private var powerError: String?
+    private var cpuTimes: [Date] = []
+    private var netTimes: [Date] = []
+    private var lastSample: Date?
+    private var pauseGeneration: UInt = 0
+    private var paused = false {
+        didSet { if paused { pauseGeneration &+= 1 } }
+    }
 
     private var cpuHistory: [Float] = []
-    private var gpuHistory: [Float] = []
     private var downHistory: [Float] = []
     private var upHistory: [Float] = []
 
@@ -62,36 +68,48 @@ final class DashboardController: ZeroKitPageController {
     func stop() {
         pollTimer?.invalidate()
         pollTimer = nil
+        poller.stop()
         releaseKeepAwake()
     }
 
     private func pollNow() {
+        guard !paused else { return }
+        let generation = pauseGeneration
         poller.fetch { [weak self] result in
-            Task { @MainActor in
-                guard let self else { return }
-                switch result {
-                case .success(let snap):
-                    self.snapshot = snap
-                    self.errorMessage = nil
-                    if let cpu = snap.cpu_percent, cpu.isFinite {
-                        self.poller.append(Float(max(0, min(100, cpu))), to: &self.cpuHistory)
-                    }
-                    if let gpu = snap.gpu_percent, gpu.isFinite {
-                        self.poller.append(Float(max(0, min(100, gpu))), to: &self.gpuHistory)
-                    }
-                    let downMiB = Float(max(0, snap.network_down_bps ?? 0)) / (1024 * 1024)
-                    let upMiB = Float(max(0, snap.network_up_bps ?? 0)) / (1024 * 1024)
-                    self.poller.append(downMiB, to: &self.downHistory)
-                    self.poller.append(upMiB, to: &self.upHistory)
-                case .failure(let err):
-                    self.errorMessage = err.localizedDescription
-                }
-                self.canvasView?.requestRender(immediateWake: true)
+            guard let self, !self.paused else { return }
+            if generation != self.pauseGeneration {
+                self.pollNow()
+                return
             }
+            switch result {
+            case .success(let snap):
+                let now = Date()
+                self.snapshot = snap
+                self.lastSample = now
+                self.errorMessage = nil
+                if let cpu = snap.cpu_percent, cpu.isFinite {
+                    self.poller.append(Float(max(0, min(100, cpu))), to: &self.cpuHistory)
+                    self.poller.append(now, to: &self.cpuTimes)
+                }
+                if let down = snap.network_down_bps, let up = snap.network_up_bps {
+                    self.poller.append(Float(down) / 1048576, to: &self.downHistory)
+                    self.poller.append(Float(up) / 1048576, to: &self.upHistory)
+                    self.poller.append(now, to: &self.netTimes)
+                }
+            case .failure(let err):
+                self.errorMessage = err.localizedDescription
+            }
+            self.canvasView?.requestRender(immediateWake: true)
         }
     }
 
+    private func span(_ times: [Date]) -> Int {
+        guard let first = times.first, let last = times.last else { return 0 }
+        return max(0, Int(last.timeIntervalSince(first).rounded()))
+    }
+
     private func toggleKeepAwake() {
+        powerError = nil
         if keepAwakeActive {
             releaseKeepAwake()
         } else {
@@ -106,7 +124,7 @@ final class DashboardController: ZeroKitPageController {
                 assertionID = newID
                 keepAwakeActive = true
             } else {
-                errorMessage = String(format: "Keep Awake assertion failed (0x%x)", ret)
+                powerError = String(format: "Keep Awake assertion failed (0x%x)", ret)
             }
         }
         canvasView?.requestRender(immediateWake: true)
@@ -115,8 +133,9 @@ final class DashboardController: ZeroKitPageController {
     private func releaseKeepAwake() {
         if assertionID != Self.nullAssertionID {
             let ret = IOPMAssertionRelease(assertionID)
-            if ret != kIOReturnSuccess {
-                fputs(String(format: "M4Dashboard: IOPMAssertionRelease failed (0x%x)\n", ret), stderr)
+            if ret != kIOReturnSuccess && ret != kIOReturnNotFound {
+                powerError = "Release failed. Click Awake to retry."
+                return
             }
             assertionID = Self.nullAssertionID
         }
@@ -285,8 +304,9 @@ final class DashboardController: ZeroKitPageController {
                      ink: ctx.ink(.primary), layer: .glassChrome)
 
         let subtitle: String
-        if let err = errorMessage {
-            subtitle = err
+        if let err = powerError ?? errorMessage {
+            let age = lastSample.map { "Last sample \(max(0, Int(-$0.timeIntervalSinceNow)))s ago" } ?? ""
+            subtitle = age.isEmpty ? err : age + " · " + err
         } else if let s = snapshot {
             let chip = s.chip ?? (s.model ?? "System")
             let os = s.macos_version.map { "macOS \($0)" } ?? "Live"
@@ -297,7 +317,7 @@ final class DashboardController: ZeroKitPageController {
             subtitle = "Waiting for m4-monitor --json…"
         }
         ctx.drawText(subtitle, xPt: 24, yPt: 54, role: .mono, sizePt: 11.5,
-                     ink: errorMessage != nil ? ctx.ink(.warn) : ctx.ink(.muted),
+                     ink: (powerError ?? errorMessage) != nil ? ctx.ink(.warn) : ctx.ink(.secondary),
                      maxWidthPt: max(180, viewportPt.width - 280),
                      layer: .glassChrome)
 
@@ -314,7 +334,7 @@ final class DashboardController: ZeroKitPageController {
         // Right: Awake & Pause controls (dynamic width so labels never truncate)
         let btnH: CGFloat = 28
         let btnY: CGFloat = 14
-        let awakeTitle = keepAwakeActive ? "Awake" : "Keep On"
+        let awakeTitle = keepAwakeActive ? "Awake" : "Keep Awake"
         let awakeSym = keepAwakeActive ? "cup.and.saucer.fill" : "cup.and.saucer"
         let pauseTitle = paused ? "Resume" : "Pause"
         let pauseSym = paused ? "play.fill" : "pause.fill"
@@ -412,12 +432,7 @@ final class DashboardController: ZeroKitPageController {
 
         // GPU KPI
         let gpuVal = s?.gpu_percent
-        let gpuSub: String = {
-            if let r = s?.gpu_renderer_percent, let t = s?.gpu_tiler_percent {
-                return String(format: "R %.0f%% · T %.0f%%", r, t)
-            }
-            return "IOAccelerator"
-        }()
+        let gpuSub = "Activity"
         drawKPICard(
             into: ctx,
             rect: CGRect(x: x + (kpiW + gap), y: curY, width: kpiW, height: kpiH),
@@ -459,14 +474,14 @@ final class DashboardController: ZeroKitPageController {
             if thermalStr == "Fair" { return pal.warn }
             return pal.good
         }()
-        let fanStr = s?.fan_rpm.map { "\($0) RPM" } ?? "--"
-        let lpmStr = s?.low_power_mode == true ? "LPM On" : "LPM Off"
+        let systemMeta = s?.processes.map { "\($0) procs" } ?? ""
+        let lpmStr = s?.low_power_mode.map { $0 ? "LPM On" : "LPM Off" } ?? "LPM --"
         let pwrStr = s?.power_source ?? "--"
         drawKPICard(
             into: ctx,
             rect: CGRect(x: x + (kpiW + gap) * 3, y: curY, width: kpiW, height: kpiH),
             title: "SYSTEM",
-            meta: fanStr,
+            meta: systemMeta,
             value: thermalStr,
             valueColor: thermalStr == "Nominal" ? pal.textPrimary : thermCol,
             footer: "\(pwrStr) · \(lpmStr)",
@@ -482,7 +497,11 @@ final class DashboardController: ZeroKitPageController {
         let rightX = x + leftW + gap
 
         var leftY = curY
-        leftY += drawCPUCard(into: ctx, rect: CGRect(x: leftX, y: leftY, width: leftW, height: 220), clip: clip) + gap
+        let coreColumns = max(1, Int((leftW - 24) / 78))
+        let count = snapshot?.cpu_cores?.count ?? 0
+        let extraRows = max(0, (count + coreColumns - 1) / coreColumns - 2)
+        let cpuHeight = 220 + CGFloat(extraRows) * 38
+        leftY += drawCPUCard(into: ctx, rect: CGRect(x: leftX, y: leftY, width: leftW, height: cpuHeight), clip: clip) + gap
         leftY += drawMemoryCard(into: ctx, rect: CGRect(x: leftX, y: leftY, width: leftW, height: 156), clip: clip) + gap
         leftY += drawGPUCard(into: ctx, rect: CGRect(x: leftX, y: leftY, width: leftW, height: 122), clip: clip)
 
@@ -502,7 +521,7 @@ final class DashboardController: ZeroKitPageController {
         if let meta = rightMeta {
             let metaRect = CGRect(x: rect.minX + 16, y: rect.minY + 12, width: rect.width - 32, height: 18)
             ctx.drawLabel(meta, in: metaRect, role: .mono, sizePt: 11.5,
-                          ink: rightColor.map { .solid($0) } ?? ctx.ink(.muted),
+                          ink: rightColor.map { .solid($0) } ?? ctx.ink(.secondary),
                           alignment: .trailing, clipPt: clip, layer: .cards)
         }
     }
@@ -523,7 +542,7 @@ final class DashboardController: ZeroKitPageController {
         let pal = ctx.palette
         ctx.addRect(rect, radiusPt: ctx.themeRadius(14), fill: pal.surface, border: pal.border, borderWidthPt: 0.75, clipPt: clip, layer: .cards)
         ctx.drawText(title, xPt: Float(rect.minX + 16), yPt: Float(rect.minY + 13), role: .semibold, sizePt: 11,
-                     trackingPt: 0.35, ink: ctx.ink(.muted), clipPt: clip, layer: .cards)
+                     trackingPt: 0.35, ink: ctx.ink(.secondary), clipPt: clip, layer: .cards)
         ctx.drawLabel(meta, in: CGRect(x: rect.minX + 16, y: rect.minY + 11, width: rect.width - 32, height: 16),
                       role: .mono, sizePt: 11, ink: metaColor.map { .solid($0) } ?? ctx.ink(.secondary),
                       alignment: .trailing, clipPt: clip, layer: .cards)
@@ -535,7 +554,7 @@ final class DashboardController: ZeroKitPageController {
                     ratio: p, color: col, clip: clip)
         } else if let foot = footer {
             ctx.drawText(foot, xPt: Float(rect.minX + 16), yPt: Float(rect.maxY - 21), role: .mono, sizePt: 11,
-                         ink: ctx.ink(.muted), maxWidthPt: rect.width - 32, clipPt: clip, layer: .cards)
+                         ink: ctx.ink(.secondary), maxWidthPt: rect.width - 32, clipPt: clip, layer: .cards)
         }
     }
 
@@ -553,9 +572,9 @@ final class DashboardController: ZeroKitPageController {
 
     private func drawCPUCard(into ctx: RenderContext, rect: CGRect, clip: CGRect) -> CGFloat {
         let pal = ctx.palette
-        drawCard(into: ctx, rect: rect, title: "CPU History & Clusters", rightMeta: "2s tick · 60 samples", clip: clip)
+        drawCard(into: ctx, rect: rect, title: "CPU History & Clusters", rightMeta: "\(cpuHistory.count) samples · \(span(cpuTimes))s", clip: clip)
 
-        let chartRect = CGRect(x: rect.minX + 16, y: rect.minY + 40, width: rect.width - 32, height: 90)
+        let chartRect = CGRect(x: rect.minX + 16, y: rect.minY + 40, width: rect.width - 32, height: 72)
         ctx.addRect(chartRect, radiusPt: 8, fill: pal.surfaceSubtle, clipPt: clip, layer: .cards)
         for frac in [0.25, 0.5, 0.75] {
             let gy = chartRect.minY + chartRect.height * CGFloat(frac)
@@ -574,16 +593,18 @@ final class DashboardController: ZeroKitPageController {
             )
         }
 
-        // Per-core mini bars (max 2 rows of 5..8)
+        ctx.drawText("0–100%  ·  −\(span(cpuTimes))s → latest", xPt: Float(chartRect.minX), yPt: Float(chartRect.maxY + 3),
+                     role: .mono, sizePt: 10, ink: ctx.ink(.secondary), clipPt: clip, layer: .cards)
+
+        // Grow the card on narrow displays and higher core counts.
         let cores = snapshot?.cpu_cores ?? []
         if !cores.isEmpty {
-            let cols = min(5, max(1, (cores.count + 1) / 2))
-            let rows = max(1, (cores.count + cols - 1) / cols)
+            let cols = min(max(1, Int((rect.width - 24) / 78)), (cores.count + 1) / 2)
             let cg: CGFloat = 8
             let cellW = (rect.width - 32 - cg * CGFloat(cols - 1)) / CGFloat(cols)
             let cellH: CGFloat = 30
-            let gridTop = chartRect.maxY + 12
-            for (idx, c) in cores.prefix(cols * rows).enumerated() {
+            let gridTop = chartRect.maxY + 26
+            for (idx, c) in cores.enumerated() {
                 let row = idx / cols
                 let col = idx % cols
                 let cr = CGRect(x: rect.minX + 16 + CGFloat(col) * (cellW + cg),
@@ -593,8 +614,8 @@ final class DashboardController: ZeroKitPageController {
                 let kindTag = (c.kind == "P" || c.kind == "E") ? "\(c.kind!)\(c.id ?? idx)" : "C\(c.id ?? idx)"
                 let pct = c.percent ?? 0
                 ctx.drawText(kindTag, xPt: Float(cr.minX + 6), yPt: Float(cr.minY + 4), role: .mono, sizePt: 10.5,
-                             ink: ctx.ink(.muted), clipPt: clip, layer: .cards)
-                ctx.drawLabel(String(format: "%.0f%%", pct),
+                             ink: ctx.ink(.secondary), clipPt: clip, layer: .cards)
+                ctx.drawLabel(c.percent == nil ? "--" : String(format: "%.0f%%", pct),
                               in: CGRect(x: cr.minX + 6, y: cr.minY + 3, width: cr.width - 12, height: 14),
                               role: .mono, sizePt: 10.5, ink: ctx.ink(.primary), alignment: .trailing,
                               clipPt: clip, layer: .cards)
@@ -649,7 +670,7 @@ final class DashboardController: ZeroKitPageController {
             let cy = barRect.maxY + 16
             ctx.addRect(CGRect(x: cx, y: cy + 3, width: 8, height: 8), radiusPt: 2, fill: item.2, clipPt: clip, layer: .cards)
             ctx.drawText(item.0, xPt: Float(cx + 13), yPt: Float(cy), role: .regular, sizePt: 11.5,
-                         ink: ctx.ink(.muted), clipPt: clip, layer: .cards)
+                         ink: ctx.ink(.secondary), clipPt: clip, layer: .cards)
             ctx.drawText(item.1, xPt: Float(cx), yPt: Float(cy + 18), role: .monoMedium, sizePt: 12.5,
                          ink: ctx.ink(.primary), clipPt: clip, layer: .cards)
         }
@@ -659,7 +680,7 @@ final class DashboardController: ZeroKitPageController {
                     widthPt: 0.75, color: pal.border, clipPt: clip, layer: .cards)
         let vmLine = "Pageouts \(MonitorFormat.count(s?.vm_pageouts)) · Comp \(MonitorFormat.count(s?.vm_compressions)) · Decomp \(MonitorFormat.count(s?.vm_decompressions))"
         ctx.drawText(vmLine, xPt: Float(rect.minX + 16), yPt: Float(divY + 10), role: .mono, sizePt: 11,
-                     ink: ctx.ink(.muted), maxWidthPt: rect.width - 32, clipPt: clip, layer: .cards)
+                     ink: ctx.ink(.secondary), maxWidthPt: rect.width - 32, clipPt: clip, layer: .cards)
         return rect.height
     }
 
@@ -704,7 +725,7 @@ final class DashboardController: ZeroKitPageController {
         ctx.drawText(upText, xPt: Float(upX), yPt: legY, role: .mono, sizePt: 11.5,
                      ink: .solid(upColor), clipPt: clip, layer: .cards)
 
-        let chartRect = CGRect(x: rect.minX + 16, y: rect.minY + 40, width: rect.width - 32, height: 90)
+        let chartRect = CGRect(x: rect.minX + 16, y: rect.minY + 40, width: rect.width - 32, height: 72)
         ctx.addRect(chartRect, radiusPt: 8, fill: pal.surfaceSubtle, clipPt: clip, layer: .cards)
         let peak = max(1.0, (downHistory.max() ?? 0), (upHistory.max() ?? 0))
         if downHistory.count >= 2 {
@@ -728,6 +749,9 @@ final class DashboardController: ZeroKitPageController {
             )
         }
 
+        ctx.drawText("0–\(String(format: "%.1f", peak)) MiB/s  ·  −\(span(netTimes))s → latest", xPt: Float(chartRect.minX), yPt: Float(chartRect.maxY + 3),
+                     role: .mono, sizePt: 10, ink: ctx.ink(.secondary), clipPt: clip, layer: .cards)
+
         let ethStr: String = {
             guard let e = s?.ethernet, let name = e.interface else { return "--" }
             let ip = e.ipv4 ?? "--"
@@ -744,9 +768,9 @@ final class DashboardController: ZeroKitPageController {
 
         let lines: [(String, String)] = [("Ethernet", ethStr), ("Wi-Fi", wifiStr), ("Total", sessStr)]
         for (i, row) in lines.enumerated() {
-            let ly = chartRect.maxY + 14 + CGFloat(i) * 22
+            let ly = chartRect.maxY + 26 + CGFloat(i) * 22
             ctx.drawText(row.0, xPt: Float(rect.minX + 16), yPt: Float(ly), role: .regular, sizePt: 11.5,
-                         ink: ctx.ink(.muted), clipPt: clip, layer: .cards)
+                         ink: ctx.ink(.secondary), clipPt: clip, layer: .cards)
             ctx.drawLabel(row.1, in: CGRect(x: rect.minX + 76, y: ly - 1, width: rect.width - 92, height: 18),
                           role: .mono, sizePt: 11.5, ink: ctx.ink(.primary), alignment: .trailing,
                           clipPt: clip, layer: .cards)
@@ -770,7 +794,7 @@ final class DashboardController: ZeroKitPageController {
         }()
         let capCol = ratio >= 0.90 ? pal.danger : (ratio >= 0.75 ? pal.warn : pal.accent)
         ctx.drawText("Root (/)", xPt: Float(rect.minX + 16), yPt: Float(rect.minY + 40), role: .regular, sizePt: 12,
-                     ink: ctx.ink(.muted), clipPt: clip, layer: .cards)
+                     ink: ctx.ink(.secondary), clipPt: clip, layer: .cards)
         ctx.drawLabel("\(MonitorFormat.bytes(used)) / \(MonitorFormat.bytes(total))",
                       in: CGRect(x: rect.minX + 90, y: rect.minY + 38, width: rect.width - 106, height: 18),
                       role: .mono, sizePt: 12, ink: ctx.ink(.primary), alignment: .trailing,
@@ -798,14 +822,14 @@ final class DashboardController: ZeroKitPageController {
             let gx = rect.minX + 16 + CGFloat(col) * (halfW + 12)
             let gy = rect.minY + 82 + CGFloat(row) * 36
             ctx.drawText(lbl, xPt: Float(gx), yPt: Float(gy), role: .regular, sizePt: 11,
-                         ink: ctx.ink(.muted), clipPt: clip, layer: .cards)
+                         ink: ctx.ink(.secondary), clipPt: clip, layer: .cards)
             ctx.drawText(val, xPt: Float(gx), yPt: Float(gy + 15), role: .monoMedium, sizePt: 11.5,
                          ink: ctx.ink(.primary), maxWidthPt: halfW, clipPt: clip, layer: .cards)
         }
 
         let foot = "\(s?.smart?.model ?? "--") · \(s?.smart?.power_on_hours.map { "\($0) hrs" } ?? "--") · \(s?.smart?.power_cycles.map { "\($0) cyc" } ?? "--")"
         ctx.drawText(foot, xPt: Float(rect.minX + 16), yPt: Float(rect.maxY - 22), role: .mono, sizePt: 11,
-                     ink: ctx.ink(.muted), maxWidthPt: rect.width - 32, clipPt: clip, layer: .cards)
+                     ink: ctx.ink(.secondary), maxWidthPt: rect.width - 32, clipPt: clip, layer: .cards)
         return rect.height
     }
 
@@ -826,7 +850,7 @@ final class DashboardController: ZeroKitPageController {
                 ratio: ratio, color: pal.accent, clip: clip)
         let rating = s?.adapter_rating_w.map { " (\($0)W rated)" } ?? ""
         ctx.drawText("Source: \(s?.power_source ?? "--")\(rating)", xPt: Float(rect.minX + 16), yPt: Float(rect.maxY - 26),
-                     role: .mono, sizePt: 11, ink: ctx.ink(.muted), maxWidthPt: rect.width - 32,
+                     role: .mono, sizePt: 11, ink: ctx.ink(.secondary), maxWidthPt: rect.width - 32,
                      clipPt: clip, layer: .cards)
         return rect.height
     }
@@ -838,12 +862,38 @@ final class DashboardController: ZeroKitPageController {
         let halfW = (width - gap) * 0.5
         let inv = snapshot?.inventory
 
+        let s = snapshot
+        let specs: [[(String, String)]] = [
+            [("Model", s?.model ?? "--"), ("Chip", s?.chip ?? "--"),
+             ("Logical CPUs", s?.logical_cpus.map { String($0) } ?? "--"),
+             ("Memory", MonitorFormat.bytes(s?.memory_total_bytes))],
+            [("macOS", s?.macos_version ?? "--"), ("Uptime", MonitorFormat.uptime(s?.uptime_seconds)),
+             ("Processes", s?.processes.map { String($0) } ?? "--"),
+             ("Load", MonitorFormat.loadAvg(s?.load_average))]
+        ]
+        for (column, rows) in specs.enumerated() {
+            let left = x + CGFloat(column) * (halfW + gap)
+            let card = CGRect(x: left, y: y, width: halfW, height: 156)
+            drawCard(into: ctx, rect: card, title: column == 0 ? "Hardware" : "Operating System", clip: clip)
+            for (i, row) in rows.enumerated() {
+                let top = y + 46 + CGFloat(i) * 26
+                ctx.drawText(row.0, xPt: Float(left + 16), yPt: Float(top), role: .regular, sizePt: 12,
+                             ink: ctx.ink(.secondary), clipPt: clip, layer: .cards)
+                ctx.drawLabel(row.1, in: CGRect(x: left + 116, y: top, width: halfW - 132, height: 18),
+                              role: .mono, sizePt: 12, ink: ctx.ink(.primary), alignment: .trailing,
+                              clipPt: clip, layer: .cards)
+            }
+        }
+        let detailsY = y + 156 + gap
+        _ = drawDiskCard(into: ctx, rect: CGRect(x: x, y: detailsY, width: halfW, height: 182), clip: clip)
+        _ = drawCoolingCard(into: ctx, rect: CGRect(x: x + halfW + gap, y: detailsY, width: halfW, height: 182), clip: clip)
+        let y = detailsY + 182 + gap
         let displays = inv?.displays ?? []
-        let dispH = CGFloat(max(120, 56 + displays.count * 26))
+        let dispH = CGFloat(max(130, 56 + displays.count * 26))
         drawCard(into: ctx, rect: CGRect(x: x, y: y, width: halfW, height: dispH), title: "Displays (CoreGraphics)", clip: clip)
         if displays.isEmpty {
             ctx.drawText("No display inventory available.", xPt: Float(x + 16), yPt: Float(y + 48),
-                         role: .regular, sizePt: 12, ink: ctx.ink(.muted), clipPt: clip, layer: .cards)
+                         role: .regular, sizePt: 12, ink: ctx.ink(.secondary), clipPt: clip, layer: .cards)
         } else {
             for (i, d) in displays.enumerated() {
                 let ry = y + 46 + CGFloat(i) * 26
@@ -880,8 +930,8 @@ final class DashboardController: ZeroKitPageController {
         let volH = CGFloat(max(110, 62 + max(1, vols.count) * 26))
         drawCard(into: ctx, rect: CGRect(x: x, y: volY, width: width, height: volH), title: "Other Local Volumes (/Volumes/)", clip: clip)
         if vols.isEmpty {
-            ctx.drawText("No additional local volumes mounted.", xPt: Float(x + 16), yPt: Float(volY + 48),
-                         role: .regular, sizePt: 12, ink: ctx.ink(.muted), clipPt: clip, layer: .cards)
+            ctx.drawText(inv?.other_local_volumes == nil ? "Volume inventory unavailable." : "No additional local volumes mounted.", xPt: Float(x + 16), yPt: Float(volY + 48),
+                         role: .regular, sizePt: 12, ink: ctx.ink(.secondary), clipPt: clip, layer: .cards)
         } else {
             for (i, v) in vols.enumerated() {
                 let ry = volY + 48 + CGFloat(i) * 26

@@ -50,6 +50,14 @@ The C11 core uses a small Objective-C bridge on macOS. No third-party libraries 
 
 ### One-shot inventory
 
+### Continuous JSON
+
+`m4-monitor --json-stream --interval 2` writes one flushed JSON object per line, with the same fields as `--json`. The first record follows a one-second warm-up. Later samples wait 1–10 seconds (default 2) between records. The CLI keeps sensor caches and network and disk counters in one process. macOS inventory is reused for 30 seconds. Gaps over 15 seconds rebase throughput without clearing previously counted bytes. Shorter gaps include traffic since the previous reading.
+
+For a dashboard or script, use `--json-stream --on-demand` without an interval. Write a newline to stdin for each record, flush the request, read one line, and close stdin to stop. Both streaming modes reject `--serial`, `--json` and `--snapshot`. Sensor filters such as `--tui-min` still apply.
+
+### One-shot reports
+
 Run `m4-monitor --json` or `m4-monitor --snapshot`. The `inventory` object is collected once per report. Missing entries indicate unavailable or disabled sources.
 
 - CoreGraphics reports active display mode pixel dimensions and nominal refresh rate. A zero refresh rate becomes `null`. It does not describe instantaneous variable refresh.

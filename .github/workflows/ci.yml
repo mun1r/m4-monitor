@@ -26,6 +26,9 @@ jobs:
         run: |
           M4_MONITOR_PREFIX="$RUNNER_TEMP/bin" EMBER_APP_DIR="$RUNNER_TEMP/Applications" ./install.sh
 
+      - name: Test streaming protocol
+        run: python3 test/stream_test.py
+
       - name: Smoke test CLI
         shell: bash
         run: |
@@ -43,6 +46,7 @@ jobs:
         run: |
           "$RUNNER_TEMP/Applications/Ember.app/Contents/MacOS/ember" --version
           "$RUNNER_TEMP/Applications/Ember.app/Contents/MacOS/ember" --help >/dev/null
+          make test-ember
           plutil -lint "$RUNNER_TEMP/Applications/Ember.app/Contents/Info.plist"
 
   dashboard-macos:
@@ -55,6 +59,12 @@ jobs:
         run: |
           xcodebuild -version
           swift --version
+
+      - name: Exercise dashboard reader against the real sampler
+        run: |
+          make all
+          swiftc -swift-version 6 dashboard/Sources/M4Dashboard/SnapshotClient.swift test/dashboard_stream.swift -o build/dashboard-test
+          M4_MONITOR_BIN="$PWD/build/m4-monitor" build/dashboard-test
 
       - name: Build ZeroKit dashboard
         working-directory: dashboard

@@ -70,6 +70,7 @@ static dispatch_source_t make_terminate_signal_source(int sig) {
 @property (nonatomic, assign) AwakeState awakeState;
 @property (nonatomic, assign) AwakeMetricsSummary metrics;
 @property (nonatomic, assign) IOPMAssertionID assertionID;
+@property (nonatomic, assign) IOPMAssertionID pendingRelease;
 @property (nonatomic, assign) BOOL showCountdownInBar;
 @property (nonatomic, assign) BOOL showMetricsInBar;
 @property (nonatomic, assign) BOOL menuOpen;
@@ -117,17 +118,32 @@ static dispatch_source_t make_terminate_signal_source(int sig) {
     [defaults setBool:_showMetricsInBar forKey:kPrefShowMetrics];
 }
 
-- (void)releaseAssertion {
-    if (_assertionID != kIOPMNullAssertionID) {
-        IOReturn ret = IOPMAssertionRelease(_assertionID);
-        if (ret != kIOReturnSuccess) {
-            fprintf(stderr, "ember: IOPMAssertionRelease failed (0x%x)\n", (unsigned int)ret);
-        }
-        _assertionID = kIOPMNullAssertionID;
+- (IOReturn)releasePowerID:(IOPMAssertionID)identifier {
+    return IOPMAssertionRelease(identifier);
+}
+
+- (BOOL)releaseID:(IOPMAssertionID *)identifier {
+    if (*identifier == kIOPMNullAssertionID) return YES;
+    IOReturn ret = [self releasePowerID:*identifier];
+    if (ret != kIOReturnSuccess && ret != kIOReturnNotFound) {
+        self.assertionError = [NSString stringWithFormat:@"Release failed (0x%x). Retry Off.", (unsigned int)ret];
+        return NO;
     }
+    *identifier = kIOPMNullAssertionID;
+    return YES;
+}
+
+- (BOOL)releaseAssertion {
+    BOOL pendingOK = [self releaseID:&_pendingRelease];
+    BOOL activeOK = [self releaseID:&_assertionID];
+    return pendingOK && activeOK;
 }
 
 - (BOOL)applyAssertionForMode:(AwakeMode)mode errorMessage:(NSString **)outError {
+    if (![self releaseID:&_pendingRelease]) {
+        if (outError) *outError = self.assertionError;
+        return NO;
+    }
     CFStringRef type = (mode == AWAKE_MODE_DISPLAY)
         ? kIOPMAssertionTypePreventUserIdleDisplaySleep
         : kIOPMAssertionTypePreventUserIdleSystemSleep;
@@ -140,19 +156,19 @@ static dispatch_source_t make_terminate_signal_source(int sig) {
         }
         return NO;
     }
-    IOPMAssertionID oldID = _assertionID;
-    _assertionID = newID;
-    if (oldID != kIOPMNullAssertionID) {
-        IOReturn relRet = IOPMAssertionRelease(oldID);
-        if (relRet != kIOReturnSuccess) {
-            fprintf(stderr, "ember: IOPMAssertionRelease failed (0x%x)\n", (unsigned int)relRet);
-        }
+    if (![self releaseID:&_assertionID]) {
+        // Keep the previous mode if the change could not be committed.
+        _pendingRelease = newID;
+        [self releaseID:&_pendingRelease];
+        if (outError) *outError = self.assertionError;
+        return NO;
     }
+    _assertionID = newID;
     return YES;
 }
 
 - (void)activateWithMode:(AwakeMode)mode durationSeconds:(int64_t)durationSeconds {
-    if (_assertionID == kIOPMNullAssertionID || !_awakeState.active || _awakeState.mode != mode) {
+    if (_pendingRelease != kIOPMNullAssertionID || _assertionID == kIOPMNullAssertionID || !_awakeState.active || _awakeState.mode != mode) {
         NSString *err = nil;
         if (![self applyAssertionForMode:mode errorMessage:&err]) {
             self.assertionError = err;
@@ -168,7 +184,10 @@ static dispatch_source_t make_terminate_signal_source(int sig) {
 }
 
 - (void)deactivate {
-    [self releaseAssertion];
+    if (![self releaseAssertion]) {
+        [self updateUI];
+        return;
+    }
     self.assertionError = nil;
     awake_stop(&_awakeState);
     [self syncTimer];
@@ -194,7 +213,8 @@ static dispatch_source_t make_terminate_signal_source(int sig) {
             strongSelf.lastSampleMs = nowMs;
             if (strongSelf.menuOpen) {
                 [strongSelf updateMenuItemsAtMs:nowMs];
-            } else if (strongSelf.showMetricsInBar) {
+            }
+            if (strongSelf.showMetricsInBar) {
                 [strongSelf updateStatusButtonAtMs:nowMs];
             }
         });
@@ -344,6 +364,14 @@ static dispatch_source_t make_terminate_signal_source(int sig) {
         return;
     }
 
+    // During menu tracking update text only when the icon is unchanged.
+    if (_buttonInitialized && [self.lastSymbol isEqualToString:symbol] && button.image &&
+        (_lastBarTitle.length == 0) == (barTitle.length == 0)) {
+        button.title = barTitle;
+        self.lastBarTitle = barTitle;
+        return;
+    }
+
     NSImage *icon = nil;
     if (@available(macOS 11.0, *)) {
         icon = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:label];
@@ -445,24 +473,24 @@ static dispatch_source_t make_terminate_signal_source(int sig) {
         if (!strongSelf) return;
 
         int64_t nowMs = monotonic_ms();
-        BOOL expired = awake_tick(&strongSelf->_awakeState, nowMs);
+        AwakeState next = strongSelf->_awakeState;
+        BOOL expired = awake_tick(&next, nowMs);
         if (expired) {
-            [strongSelf releaseAssertion];
-            strongSelf.assertionError = nil;
+            if ([strongSelf releaseAssertion]) {
+                strongSelf->_awakeState = next;
+                strongSelf.assertionError = nil;
+            } else {
+                // No unbounded timer retries. Off retries the retained IDs.
+                awake_start(&strongSelf->_awakeState, next.mode, 0, nowMs);
+            }
             [strongSelf syncTimer];
         }
         if ((strongSelf.menuOpen || strongSelf.showMetricsInBar) &&
             (strongSelf.lastSampleMs == 0 || nowMs - strongSelf.lastSampleMs >= 2000)) {
             [strongSelf sampleMetricsAsync:NO];
         }
-        /* Skip button mutations while menu tracks to avoid macOS 27 flicker; menuDidClose: resyncs. */
-        if (strongSelf.menuOpen) {
-            [strongSelf updateMenuItemsAtMs:nowMs];
-            if (expired) [strongSelf updateStatusButtonAtMs:nowMs];
-        } else {
-            [strongSelf updateStatusButtonAtMs:nowMs];
-            if (expired) [strongSelf updateMenuItemsAtMs:nowMs];
-        }
+        [strongSelf updateStatusButtonAtMs:nowMs];
+        if (strongSelf.menuOpen || expired) [strongSelf updateMenuItemsAtMs:nowMs];
     }];
     self.timer.tolerance = 0.2;
     [[NSRunLoop mainRunLoop] addTimer:self.timer forMode:NSRunLoopCommonModes];

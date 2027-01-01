@@ -22,7 +22,7 @@ enum {
 };
 
 typedef struct {
-    const char *inventory_json; /* Borrowed JSON from apple_inventory, one-shot only. */
+    const char *inventory_json; /* Borrowed JSON from apple_inventory. */
     VmCounters vm;
     WifiRadio radio;
     char model[64], chip[96], os[32], power_source[32];

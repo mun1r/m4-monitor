@@ -7,6 +7,10 @@
 #include <stdint.h>
 #include "sampler.h"
 
+#ifndef __APPLE__
+int probe_linux_whole_disk(const char *name);
+#endif
+
 double probe_now_seconds(void);
 double probe_continuous_seconds(void);
 int64_t probe_clamp_i64(uint64_t v);

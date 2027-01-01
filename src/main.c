@@ -1,6 +1,7 @@
 /* Entry point for m4-monitor. */
 #include "cli.h"
 #include "sampler.h"
+#include "sampler_internal.h"
 #include "snapshot.h"
 #include "tui.h"
 #include <stdbool.h>
@@ -8,10 +9,34 @@
 #include <stdlib.h>
 #include <string.h>
 
+static bool emit_snapshot(Snapshot *snap, const char *inventory, bool json) {
+    snap->inventory_json = inventory;
+    size_t capacity = 32768 + (inventory ? strlen(inventory) : 0);
+    char *out_raw = malloc(capacity);
+    if (!out_raw) {
+        return false;
+    }
+    StrBuf out;
+    sb_init(&out, out_raw, capacity);
+    if (json) snapshot_json(snap, &out);
+    else snapshot_text(snap, &out);
+    bool ok = true;
+    if (out.len >= capacity - 1) {
+        fprintf(stderr, "m4-monitor: snapshot output exceeded buffer capacity\n");
+        ok = false;
+    } else if (fwrite(out.data, 1, out.len, stdout) != out.len || fflush(stdout) != 0) {
+        fprintf(stderr, "m4-monitor: failed to write output\n");
+        ok = false;
+    }
+    free(out_raw);
+    return ok;
+}
+
 int main(int argc, char **argv) {
     SampleMask mode = SAMPLE_ALL;
     GlyphMode glyph_mode = GLYPH_AUTO;
     ThemeMode theme_mode = THEME_AUTO;
+    bool stream = false, demand = false;
     bool diag = false;
     bool compact = false;
     bool interval_set = false;
@@ -49,6 +74,8 @@ int main(int argc, char **argv) {
             tui_only_set = true;
             continue;
         }
+        if (!strcmp(arg, "--json-stream")) { stream = true; continue; }
+        if (!strcmp(arg, "--on-demand")) { demand = true; continue; }
         switch (arg_action(arg)) {
             case CLI_TUI_FULL:       mode = SAMPLE_ALL; break;
             case CLI_TUI_NO_NET:     mode &= ~SAMPLE_NET; break;
@@ -103,6 +130,11 @@ int main(int argc, char **argv) {
         }
     }
 
+    if ((demand && (!stream || interval_set)) || (stream && (snapshot || json || serial))) {
+        fprintf(stderr, "Use --json-stream with either --interval or --on-demand, without one-shot flags\n");
+        return 2;
+    }
+    if (stream) json = true;
     if (serial && !snapshot && !json) {
         fprintf(stderr, "m4-monitor: --serial requires --snapshot or --json\n");
         return 2;
@@ -114,40 +146,44 @@ int main(int argc, char **argv) {
 
     if (!snapshot && !json) return run_tui(mode, diag, interval_s, compact, glyph_mode, theme_mode);
 
-    if (compact || diag || interval_set || tui_only_set) {
-        fprintf(stderr, "m4-monitor: --compact, --diag, --interval, --unicode, --ascii, and --theme apply only in TUI mode\n");
+    if (interval_set && !stream) {
+        fprintf(stderr, "m4-monitor: --interval requires TUI or --json-stream\n");
+        return 2;
+    }
+    if (compact || diag || tui_only_set) {
+        fprintf(stderr, "m4-monitor: --compact, --diag, --unicode, --ascii, and --theme apply only in TUI mode\n");
         return 2;
     }
 
-    /* One-shot rates need a 1 s interval: prime counters, sleep, sample. */
-    (void)sample_live(mode);
-    probe_wait_ms(1000);
-    Snapshot snap = sample_live(mode);
-
     char *inventory = NULL;
 #ifdef __APPLE__
-    inventory = apple_inventory(mode, serial);
-    snap.inventory_json = inventory;
+    double next_inventory = 0;
 #endif
-    size_t capacity = 32768 + (inventory ? strlen(inventory) : 0);
-    char *out_raw = malloc(capacity);
-    if (!out_raw) {
-        free(inventory);
-        return 1;
-    }
-    StrBuf out;
-    sb_init(&out, out_raw, capacity);
-    if (json) snapshot_json(&snap, &out);
-    else snapshot_text(&snap, &out);
-    bool ok = true;
-    if (out.len >= capacity - 1) {
-        fprintf(stderr, "m4-monitor: snapshot output exceeded buffer capacity\n");
-        ok = false;
-    } else if (fwrite(out.data, 1, out.len, stdout) != out.len || fflush(stdout) != 0) {
-        fprintf(stderr, "m4-monitor: failed to write output\n");
-        ok = false;
-    }
-    free(out_raw);
+    bool first = true, ok = true;
+    do {
+        if (demand) {
+            int request = getchar();
+            if (request == EOF) { ok = !ferror(stdin); break; }
+            if (request != '\n') { ok = false; break; }
+        }
+        if (first) {
+            (void)sample_live(mode);
+            probe_wait_ms(1000);
+        } else if (!demand) {
+            probe_wait_ms(interval_s * 1000);
+        }
+        Snapshot snap = sample_live(mode);
+#ifdef __APPLE__
+        double now = probe_continuous_seconds();
+        if (first || now >= next_inventory) {
+            free(inventory);
+            inventory = apple_inventory(mode, serial);
+            next_inventory = now + 30;
+        }
+#endif
+        ok = emit_snapshot(&snap, inventory, json);
+        first = false;
+    } while (stream && ok);
     free(inventory);
     return ok ? 0 : 1;
 }

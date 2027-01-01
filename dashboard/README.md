@@ -2,7 +2,7 @@
 
 Standalone macOS full-window system monitor dashboard built with [ZeroKit](https://github.com/OskarGroth/ZeroKit) (Swift 6 + Metal, macOS 14+).
 
-It reads live metrics from `m4-monitor --json` off the main thread (keeping `m4-monitor` CLI/TUI and `Ember.app` zero-dependency) and preserves the same measurement boundaries (no unverified SMC watts, die temperatures, or GPU memory bytes).
+It reads and decodes `m4-monitor --json-stream --on-demand` on a background queue (keeping `m4-monitor` CLI/TUI and `Ember.app` zero-dependency) and preserves the same measurement boundaries (no unverified SMC watts, die temperatures, or GPU memory bytes).
 
 ## Build and Run (macOS 14+)
 
@@ -16,12 +16,18 @@ swift run M4Dashboard
 
 Set `M4_MONITOR_BIN=/path/to/m4-monitor` if the binary is not in `~/.local/bin/m4-monitor`, `../build/m4-monitor`, `/opt/homebrew/bin/m4-monitor`, or `/usr/local/bin/m4-monitor`.
 
+## Sampling
+
+Reinstall the CLI together with the dashboard. An older binary that only knows `--json` cannot serve the stream. The dashboard requests one sample every two seconds. Pause stops requests and keeps the same process alive. Refreshes during an outstanding request are skipped. There is an eight-second deadline, after which the next tick can start a new sampler. Session totals retain the last successful counts across restarts. Traffic while disconnected cannot be reconstructed.
+
+The charts show the last 60 available readings, equally spaced by sample, with the elapsed time from first to last. Inventory refreshes at most every 30 seconds. For sensor intervals and pause gaps see the [guide](../docs/guide.md).
+
 ## Shortcuts
 
 - `1` / `2`: switch **Overview** / **Inventory**
 - `Space` / `p`: pause or resume polling
 - `a`: toggle Keep Awake (`PreventUserIdleSystemSleep`)
-- `r`: refresh immediately
+- `r`: request a sample while running
 - `⌥⌘I`: toggle ZeroKit Metal DevTools (`InspectorOverlay`)
 
 ## Headless Check
