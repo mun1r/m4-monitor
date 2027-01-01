@@ -29,7 +29,7 @@ int main(void) {
         [app deactivate];
         assert(!app.awakeState.active && !app.assertionID && !app.assertionError && !app.timer);
         app.assertionID = 42;
-        [app applicationWillTerminate:nil];
+        [app applicationWillTerminate:[NSNotification notificationWithName:NSApplicationWillTerminateNotification object:app]];
         assert(!app.assertionID);
     }
     return 0;
