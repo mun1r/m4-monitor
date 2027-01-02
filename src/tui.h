@@ -26,6 +26,11 @@ typedef struct {
     History history;
     History gpu_history;
     History net_history;
+    int64_t values[60][8], times[60];
+    size_t samples;
+    int panel, offset;
+    bool nerd;
+    char notice[100];
     uint64_t ticks;
     SampleMask mode;
     int64_t interval_s;
@@ -51,6 +56,7 @@ const char *spark_block(const char *history, size_t hist_len, int64_t width, boo
 ColorDepth detect_color_depth(const char *colorterm, const char *term_program, const char *term);
 bool parse_colorfgbg_light(const char *v);
 bool auto_compact_needed(int64_t width, int64_t height, bool diag);
+void tui_record_sample(TuiState *s, int64_t timestamp);
 KeyAction handle_key_byte(TuiState *s, int64_t key);
 void render_frame(TuiState *s, int64_t width, int64_t height, StrBuf *out);
 /* Row-diff between two rendered frames: writes only changed rows with
