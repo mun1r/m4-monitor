@@ -1,4 +1,4 @@
-/* Pure C11 Keep Awake state machine, duration parser, and metric summaries. */
+/* Pure C11 Keep Awake state machine, duration parser, and countdown formatting. */
 #include "awake.h"
 #include <ctype.h>
 #include <errno.h>
@@ -226,86 +226,10 @@ void awake_format_menu_label(const AwakeState *st, int64_t now_ms, char *buf, si
 }
 
 void awake_format_menubar_title(const AwakeState *st, int64_t now_ms,
-                                bool show_countdown, bool show_metrics,
-                                const AwakeMetricsSummary *metrics,
-                                char *buf, size_t cap) {
+                                bool show_countdown, char *buf, size_t cap) {
     if (!buf || cap == 0) return;
     buf[0] = '\0';
-
-    char cd[32] = "";
-    if (st && st->active && st->expires_ms > 0 && show_countdown) {
-        int64_t rem = awake_remaining_s(st, now_ms);
-        if (rem >= 0) awake_format_countdown(rem, cd, sizeof(cd));
-    }
-    const char *met = (show_metrics && metrics && metrics->bar_compact[0] != '\0')
-        ? metrics->bar_compact
-        : "";
-
-    if (cd[0] && met[0]) snprintf(buf, cap, "%s \xc2\xb7 %s", cd, met);
-    else if (cd[0]) snprintf(buf, cap, "%s", cd);
-    else if (met[0]) snprintf(buf, cap, "%s", met);
-}
-
-void awake_format_metrics(const Snapshot *snap, AwakeMetricsSummary *out) {
-    if (!out) return;
-    memset(out, 0, sizeof(*out));
-    if (!snap) {
-        snprintf(out->line1, sizeof(out->line1), "CPU -- \xc2\xb7 RAM --");
-        snprintf(out->line2, sizeof(out->line2), "Thermal --");
-        snprintf(out->bar_compact, sizeof(out->bar_compact), "CPU -- \xc2\xb7 --");
-        return;
-    }
-
-    char cpu_buf[24], used_buf[32], total_buf[32];
-    format_percent_x10(snap->cpu_x10, cpu_buf, sizeof(cpu_buf));
-    if (snap->mem_used >= 0 && snap->total_memory > 0) {
-        const int64_t gib = 1024LL * 1024 * 1024;
-        const char *tag = (snap->memory_pressure == 1) ? " (Normal)"
-                        : (snap->memory_pressure == 2) ? " (Warn)"
-                        : (snap->memory_pressure == 4) ? " (Crit)"
-                        : "";
-        if (snap->total_memory >= gib && (snap->total_memory % gib) == 0 &&
-            snap->mem_used <= INT64_MAX / 10 - (gib / 2)) {
-            int64_t used_x10 = (snap->mem_used * 10 + (gib / 2)) / gib;
-            snprintf(out->line1, sizeof(out->line1),
-                     "CPU %s \xc2\xb7 RAM %" PRId64 ".%" PRId64 "/%" PRId64 " GiB%s",
-                     cpu_buf, used_x10 / 10, used_x10 % 10,
-                     snap->total_memory / gib, tag);
-        } else {
-            format_bytes(snap->mem_used, used_buf, sizeof(used_buf));
-            format_bytes(snap->total_memory, total_buf, sizeof(total_buf));
-            snprintf(out->line1, sizeof(out->line1),
-                     "CPU %s \xc2\xb7 RAM %s/%s%s",
-                     cpu_buf, used_buf, total_buf, tag);
-        }
-    } else {
-        snprintf(out->line1, sizeof(out->line1), "CPU %s \xc2\xb7 RAM --", cpu_buf);
-    }
-
-    int off = snprintf(out->line2, sizeof(out->line2),
-                       "Thermal %s", format_thermal_state(snap->thermal_state));
-    if (off > 0 && (size_t)off < sizeof(out->line2) && snap->fan.rpm >= 0) {
-        int n = snprintf(out->line2 + off, sizeof(out->line2) - (size_t)off,
-                         " \xc2\xb7 %" PRId64 " RPM", snap->fan.rpm);
-        if (n > 0) off += n;
-    }
-    if (off > 0 && (size_t)off < sizeof(out->line2) && snap->low_power_mode == 1) {
-        int n = snprintf(out->line2 + off, sizeof(out->line2) - (size_t)off,
-                         " \xc2\xb7 LPM");
-        if (n > 0) off += n;
-    }
-    if (off > 0 && (size_t)off < sizeof(out->line2) && snap->adapter_rating > 0) {
-        snprintf(out->line2 + off, sizeof(out->line2) - (size_t)off,
-                 " \xc2\xb7 %" PRId64 "W", snap->adapter_rating);
-    }
-
-    char cpu_whole[16];
-    if (snap->cpu_x10 >= 0 && snap->cpu_x10 <= 1000) {
-        snprintf(cpu_whole, sizeof(cpu_whole), "%" PRId64 "%%", (snap->cpu_x10 + 5) / 10);
-    } else {
-        snprintf(cpu_whole, sizeof(cpu_whole), "--");
-    }
-    if (snap->mem_used >= 0) format_bytes(snap->mem_used, used_buf, sizeof(used_buf));
-    else snprintf(used_buf, sizeof(used_buf), "--");
-    snprintf(out->bar_compact, sizeof(out->bar_compact), "CPU %s \xc2\xb7 %s", cpu_whole, used_buf);
+    if (!show_countdown) return;
+    int64_t remaining = awake_remaining_s(st, now_ms);
+    if (remaining >= 0) awake_format_countdown(remaining, buf, cap);
 }

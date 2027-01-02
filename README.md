@@ -16,7 +16,7 @@ Press `c` for compact mode, `Space` to pause and `q` to quit. Use `--json` for a
 This repository includes three standalone apps backed by the same native sensor probes:
 
 - `m4-monitor` — zero-dependency C11 CLI/TUI monitor (macOS and Linux).
-- `Ember.app` — macOS Keep Awake menu bar utility with timers, sleep modes, and a compact system summary (installed into `~/Applications` by `./install.sh`).
+- `Ember.app` — macOS Keep Awake menu bar utility with timers, sleep modes, and shortcuts to Nadi and m4-monitor (installed into `~/Applications` by `./install.sh`).
 - **Nadi** — macOS full-window Metal dashboard built with ZeroKit in [`dashboard/`](dashboard/README.md) (open `~/Applications/Nadi.app` in Finder), reading live JSON from one persistent `m4-monitor --json-stream --on-demand` process.
 
 [Usage and sensor notes](docs/guide.md) · [Dashboard](dashboard/README.md) · [MIT license](LICENSE) · [Notices](NOTICE)

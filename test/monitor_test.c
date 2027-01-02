@@ -878,7 +878,48 @@ static void test_standards_compliance(void) {
            contains(sb.data, "\x1b[90m") || contains(sb.data, "\x1b[37m"));
 }
 
+static void test_living_views(void) {
+    TuiState state = { .interval_s = 2, .color = true };
+    state.snap.core_count = 10;
+    state.snap.cpu_x10 = 999;
+    tui_record_sample(&state, 0);
+    for (int i = 1; i <= 60; i++) {
+        state.snap.cpu_x10 = i == 1 ? 0 : i == 60 ? 500 : -1;
+        state.snap.net_down = INT64_MAX;
+        tui_record_sample(&state, 2000*i);
+    }
+    assert(state.samples == 60 && state.times[0] == 2000);
+    char raw[32768], plain[32768];
+    StrBuf out;
+    sb_init(&out, raw, sizeof(raw));
+    render_frame(&state, 120, 36, &out);
+    assert(out.len < 16383);
+    strip_ansi(raw, plain, sizeof(plain));
+    assert(contains(plain, "Avg 25.0%") && contains(plain, "Peak 50.0%"));
+    assert(contains(plain, "FAN") && contains(plain, "SMART") && contains(plain, "NETWORK"));
+    assert(contains(plain, "\xe2\xa0") || contains(plain, "\xe2\xa1"));
+    assert(handle_key_byte(&state, 'u') == KEY_REDRAW && state.ascii);
+    for (int key = '1'; key <= '8'; key++) {
+        assert(handle_key_byte(&state, key) == KEY_REDRAW);
+        sb_init(&out, raw, sizeof(raw));
+        render_frame(&state, 48, 10, &out);
+        assert(contains(raw, "Esc back"));
+        assert(handle_key_byte(&state, 'j') == KEY_REDRAW);
+        assert(handle_key_byte(&state, 27) == KEY_REDRAW && !state.panel && !state.offset);
+    }
+    assert(handle_key_byte(&state, 'g') == KEY_NOOP);
+    assert(handle_key_byte(&state, 's') == KEY_REDRAW);
+    sb_init(&out, raw, sizeof(raw));
+    render_frame(&state, 100, 30, &out);
+    assert(contains(raw, "Save JSON"));
+    assert(handle_key_byte(&state, '?') == KEY_REDRAW);
+    assert(handle_key_byte(&state, ',') == KEY_REDRAW);
+    assert(handle_key_byte(&state, 'd') == KEY_REDRAW && state.diag);
+    assert(state.samples == 60);
+}
+
 int main(void) {
+    test_living_views();
     test_live_contracts();
     test_formatters();
     test_bars_and_sparklines();
@@ -895,6 +936,6 @@ int main(void) {
     test_term_dequeue_and_sample_guards();
     test_strbuf_sleep_and_ascii_sanitization();
     test_standards_compliance();
-    printf("monitor_test: 16 passed, 0 failed\n");
+    printf("monitor_test: 17 passed, 0 failed\n");
     return 0;
 }

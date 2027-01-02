@@ -70,7 +70,7 @@ LIB_SRCS := \
 	src/tui.c
 
 APP_SRCS := $(LIB_SRCS) src/main.c
-AWAKE_SRCS := $(PROBE_SAMPLER_SRCS) src/snapshot.c src/awake.c
+AWAKE_SRCS := src/awake.c
 AWAKE_VERSION := $(shell awk '$$2 == "M4_MONITOR_VERSION" { gsub(/"/, "", $$3); print $$3 }' src/cli.h)
 
 .PHONY: all test menubar install install-menubar uninstall uninstall-menubar clean
@@ -96,7 +96,7 @@ install-nadi: nadi
 uninstall-nadi:
 	@sh dashboard/bundle.sh uninstall "$(DESTDIR)$(NADI_APP_DIR)"
 
-MENUBAR_LDFLAGS := $(PLATFORM_LDFLAGS) -framework AppKit
+MENUBAR_LDFLAGS := $(PLATFORM_LDFLAGS) -framework AppKit -framework QuartzCore
 
 build/apple.o: $(APPLE_SRC) $(HDRS)
 	@mkdir -p build
@@ -110,9 +110,9 @@ build/awake_app.o: src/menubar/awake_app.m $(HDRS)
 	@mkdir -p build
 	$(CC) $(OBJC_CFLAGS) $(PLATFORM_CFLAGS) $(OPT_OBJC_CFLAGS) $(CFLAGS) -c src/menubar/awake_app.m -o $@
 
-build/ember: $(AWAKE_SRCS) $(APPLE_OBJ) build/awake_app.o $(HDRS)
+build/ember: $(AWAKE_SRCS) build/awake_app.o $(HDRS)
 	@mkdir -p build
-	$(CC) $(C_CFLAGS) $(PLATFORM_CFLAGS) $(OPT_CFLAGS) $(CFLAGS) $(AWAKE_SRCS) $(APPLE_OBJ) build/awake_app.o $(MENUBAR_LDFLAGS) $(OPT_LDFLAGS) $(LDFLAGS) -o $@
+	$(CC) $(C_CFLAGS) $(PLATFORM_CFLAGS) $(OPT_CFLAGS) $(CFLAGS) $(AWAKE_SRCS) build/awake_app.o $(MENUBAR_LDFLAGS) $(OPT_LDFLAGS) $(LDFLAGS) -o $@
 
 menubar: build/ember build/app-sampler src/menubar/Info.plist.in src/menubar/Ember.icns
 	@mkdir -p "build/Ember.app/Contents/MacOS"
@@ -127,9 +127,10 @@ menubar: build/ember build/app-sampler src/menubar/Info.plist.in src/menubar/Emb
 	@echo "Built build/Ember.app"
 
 .PHONY: test-ember
-test-ember: $(APPLE_OBJ)
+test-ember:
+	@mkdir -p build
 	$(CC) $(OBJC_CFLAGS) $(PLATFORM_CFLAGS) -c test/ember_integration.m -o build/ember_integration.o
-	$(CC) $(C_CFLAGS) $(PLATFORM_CFLAGS) $(AWAKE_SRCS) $(APPLE_OBJ) build/ember_integration.o $(MENUBAR_LDFLAGS) $(OPT_LDFLAGS) -o build/ember_integration
+	$(CC) $(C_CFLAGS) $(PLATFORM_CFLAGS) $(AWAKE_SRCS) build/ember_integration.o $(MENUBAR_LDFLAGS) $(OPT_LDFLAGS) -o build/ember_integration
 	./build/ember_integration
 
 install-menubar: menubar
@@ -189,7 +190,7 @@ test: $(LIB_SRCS) $(AWAKE_SRCS) $(APPLE_TEST_OBJ) $(HDRS) test/counter_test.c te
 		test/monitor_test.c $(LIB_SRCS) $(APPLE_TEST_OBJ) $(PLATFORM_LDFLAGS) $(LDFLAGS) -o build/monitor_test
 	./build/monitor_test
 	$(CC) $(C_CFLAGS) $(PLATFORM_CFLAGS) -O1 -g -fsanitize=address,undefined $(CFLAGS) \
-		test/awake_test.c $(AWAKE_SRCS) $(APPLE_TEST_OBJ) $(PLATFORM_LDFLAGS) $(LDFLAGS) -o build/awake_test
+		test/awake_test.c $(AWAKE_SRCS) $(PLATFORM_LDFLAGS) $(LDFLAGS) -o build/awake_test
 	./build/awake_test
 
 install: build/m4-monitor

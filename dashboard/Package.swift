@@ -19,7 +19,6 @@ let package = Package(
             ],
             linkerSettings: [
                 .linkedFramework("AppKit"),
-                .linkedFramework("IOKit"),
                 .linkedFramework("Metal"),
                 .linkedFramework("QuartzCore")
             ]

@@ -51,13 +51,13 @@ struct LivingView {
                                   isSelected: selected, isFocused: focus == id, cursor: .pointingHand))
     }
 
-    func button(_ id: String, _ r: CGRect, _ title: String, _ icon: String, on: Bool = false) {
-        let color = on ? tones[0] : fg
+    func button(_ id: String, _ r: CGRect, _ title: String, _ icon: String) {
+        let color = fg
         let pressed = ctx.pressedElementID == id
-        box(r, color, pressed ? 0.19 : (hover == id || on ? 0.12 : 0.055), 12)
+        box(r, color, pressed ? 0.19 : (hover == id ? 0.12 : 0.055), 12)
         symbol(icon, r.width < 52 ? r.midX : r.minX + 20, r.midY, color)
         if r.width >= 52 { text(title, rect(r.minX + 35, r.minY, r.width - 40, r.height), 13, color) }
-        hit(id, r, title, selected: on)
+        hit(id, r, title)
     }
 
     func header(_ width: CGFloat, _ data: DashboardData, _ paused: Bool) {
@@ -66,9 +66,9 @@ struct LivingView {
         text("Nadi", rect(120, 0, 60, 65), 22, fg, bold: true)
         let info = [data.s?.model, data.s?.chip, MonitorFormat.bytes(data.s?.memory_total_bytes)]
             .compactMap { $0 }.joined(separator: "  ·  ")
-        text(info, rect(181, 0, width - 536, 65), 12, muted)
-        button("btn.awake", rect(width - 343, 14, 128, 37), data.awake ? "Awake · On" : "Keep Awake", "cup.and.saucer", on: data.awake)
-        button("btn.pause", rect(width - 205, 14, 82, 37), paused ? "Lanjut" : "Jeda", paused ? "play.fill" : "pause.fill")
+        let pauseX = width - 205
+        text(info, rect(181, 0, pauseX - 181 - 12, 65), 12, muted)
+        button("btn.pause", rect(pauseX, 14, 82, 37), paused ? "Lanjut" : "Jeda", paused ? "play.fill" : "pause.fill")
         button("btn.refresh", rect(width - 113, 14, 40, 37), "Segarkan", "arrow.clockwise")
         button("theme", rect(width - 63, 14, 40, 37), "Tema", light ? "sun.max" : "moon")
     }

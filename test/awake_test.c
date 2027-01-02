@@ -1,7 +1,6 @@
-/* Pure C11 unit tests for Keep Awake state machine, duration parser, and summaries.
+/* Pure C11 unit tests for Keep Awake state machine, duration parser, and countdown titles.
  * Compiled and executed under -std=c11 -Wpedantic -Wall -Wextra -Werror -fsanitize=address,undefined. */
 #include "awake.h"
-#include "snapshot.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -125,64 +124,23 @@ static void test_awake_formatters(void) {
     awake_format_menu_label(&st, 1000, buf, sizeof(buf));
     assert(strcmp(buf, "Keep Awake (15:00)") == 0);
 
-    AwakeMetricsSummary met;
-    memset(&met, 0, sizeof(met));
-    snprintf(met.bar_compact, sizeof(met.bar_compact), "CPU 14%% \xc2\xb7 9.4 GiB");
-
-    awake_format_menubar_title(&st, 1000, false, false, &met, buf, sizeof(buf));
-    assert(strcmp(buf, "") == 0);
-    awake_format_menubar_title(&st, 1000, true, false, &met, buf, sizeof(buf));
-    assert(strcmp(buf, "15:00") == 0);
-    awake_format_menubar_title(&st, 1000, false, true, &met, buf, sizeof(buf));
-    assert(strcmp(buf, "CPU 14% \xc2\xb7 9.4 GiB") == 0);
-    awake_format_menubar_title(&st, 1000, true, true, &met, buf, sizeof(buf));
-    assert(strcmp(buf, "15:00 \xc2\xb7 CPU 14% \xc2\xb7 9.4 GiB") == 0);
-
-    awake_stop(&st);
-    awake_format_menubar_title(&st, 1000, true, true, &met, buf, sizeof(buf));
-    assert(strcmp(buf, "CPU 14% \xc2\xb7 9.4 GiB") == 0);
 }
 
-static void test_awake_metrics_summary(void) {
-    AwakeMetricsSummary out;
-    awake_format_metrics(NULL, &out);
-    assert(strcmp(out.line1, "CPU -- \xc2\xb7 RAM --") == 0);
-    assert(strcmp(out.line2, "Thermal --") == 0);
-    assert(strcmp(out.bar_compact, "CPU -- \xc2\xb7 --") == 0);
-
-    Snapshot empty = snapshot_empty();
-    awake_format_metrics(&empty, &out);
-    assert(strcmp(out.line1, "CPU -- \xc2\xb7 RAM --") == 0);
-    assert(strcmp(out.line2, "Thermal --") == 0);
-    assert(strcmp(out.bar_compact, "CPU -- \xc2\xb7 --") == 0);
-
-    Snapshot full = snapshot_empty();
-    full.cpu_x10 = 144;
-    full.mem_used = 10093173145LL;
-    full.total_memory = 17179869184LL;
-    full.memory_pressure = 1;
-    full.thermal_state = 0;
-    full.fan.rpm = 1200;
-    full.low_power_mode = 1;
-    snprintf(full.power_source, sizeof(full.power_source), "AC Power");
-    full.adapter_rating = 65;
-
-    awake_format_metrics(&full, &out);
-    assert(strcmp(out.line1, "CPU 14.4% \xc2\xb7 RAM 9.4/16 GiB (Normal)") == 0);
-    assert(strcmp(out.line2, "Thermal Nominal \xc2\xb7 1200 RPM \xc2\xb7 LPM \xc2\xb7 65W") == 0);
-    assert(strcmp(out.bar_compact, "CPU 14% \xc2\xb7 9.4 GiB") == 0);
-
-    full.memory_pressure = -1;
-    awake_format_metrics(&full, &out);
-    assert(strcmp(out.line1, "CPU 14.4% \xc2\xb7 RAM 9.4/16 GiB") == 0);
-
-    full.memory_pressure = 2;
-    awake_format_metrics(&full, &out);
-    assert(strcmp(out.line1, "CPU 14.4% \xc2\xb7 RAM 9.4/16 GiB (Warn)") == 0);
-
-    full.memory_pressure = 4;
-    awake_format_metrics(&full, &out);
-    assert(strcmp(out.line1, "CPU 14.4% \xc2\xb7 RAM 9.4/16 GiB (Crit)") == 0);
+static void test_countdown_title(void) {
+    AwakeState st;
+    char buf[64];
+    awake_init(&st, AWAKE_MODE_SYSTEM);
+    awake_start(&st, AWAKE_MODE_SYSTEM, 900, 1000);
+    awake_format_menubar_title(&st, 1000, false, buf, sizeof(buf));
+    assert(!buf[0]);
+    awake_format_menubar_title(&st, 1000, true, buf, sizeof(buf));
+    assert(strcmp(buf, "15:00") == 0);
+    awake_start(&st, AWAKE_MODE_DISPLAY, 0, 1000);
+    awake_format_menubar_title(&st, 1000, true, buf, sizeof(buf));
+    assert(!buf[0]);
+    awake_stop(&st);
+    awake_format_menubar_title(&st, 1000, true, buf, sizeof(buf));
+    assert(!buf[0]);
 }
 
 int main(void) {
@@ -191,7 +149,7 @@ int main(void) {
     test_awake_countdown_and_expiry(); passed++;
     test_awake_parse_duration(); passed++;
     test_awake_formatters(); passed++;
-    test_awake_metrics_summary(); passed++;
+    test_countdown_title(); passed++;
     printf("awake_test: %d passed, 0 failed\n", passed);
     return 0;
 }
