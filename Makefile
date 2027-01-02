@@ -96,7 +96,7 @@ install-nadi: nadi
 uninstall-nadi:
 	@sh dashboard/bundle.sh uninstall "$(DESTDIR)$(NADI_APP_DIR)"
 
-MENUBAR_LDFLAGS := $(PLATFORM_LDFLAGS) -framework AppKit
+MENUBAR_LDFLAGS := $(PLATFORM_LDFLAGS) -framework AppKit -framework ServiceManagement -framework QuartzCore
 
 build/apple.o: $(APPLE_SRC) $(HDRS)
 	@mkdir -p build
