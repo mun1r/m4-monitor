@@ -36,8 +36,11 @@ struct DashboardStreamTest {
         }
         precondition(history.samples.count == 60 && history.span == 118)
         precondition(history.stats(.cpu).peak == 59 && history.stats(.cpu).average == 29.5)
-        let data = DashboardData(s: reading, awake: true)
-        precondition(data.summaries.count == 4 && data.rows("3").last?.1 == "On")
+        let data = DashboardData(s: reading)
+        precondition(data.summaries.count == 4)
+        precondition(data.rows("3").contains { $0.0 == "Low Power Mode" && $0.1 == data.lowPower })
+        precondition(!data.rows("3").contains { $0.0 == "Keep Awake" })
+        precondition(!data.rows("help").contains { $0.1 == "A" })
         for index in DashboardData.names.indices {
             precondition(!data.rows(String(index)).isEmpty)
         }

@@ -1,5 +1,7 @@
 # Nadi Living Dashboard
 
+Use Ember for Keep Awake. Nadi only monitors system activity.
+
 One ZeroKit window shows the live bloom, selected history, core activity and four summaries. Click the bloom to cycle metrics. Hover over the graph for timestamps and values. Select any summary heading, GPU or Inventaris to inspect the details in place. Scroll inside a long panel and press Escape to dismiss it.
 
 Average and Peak use the valid readings among the latest 60 samples. Gaps stay visible. RAM uses GiB. The selected network graph uses decimal MB/s for both lines, with separate download and upload session totals in the summary. The bloom stops animating when paused, hidden, covered by a detail panel or when Reduce Motion is enabled.
@@ -36,7 +38,6 @@ The charts show the last 60 available readings, equally spaced by sample, with t
 - T switches between light and dark
 - ? shows shortcuts
 - `Space` / `p`: pause or resume polling
-- `a`: toggle Keep Awake (`PreventUserIdleSystemSleep`)
 - `r`: request a sample while running
 - `⌥⌘I`: toggle ZeroKit Metal DevTools (`InspectorOverlay`)
 

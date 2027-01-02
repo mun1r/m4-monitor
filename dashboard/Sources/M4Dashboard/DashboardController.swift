@@ -2,7 +2,6 @@ import QuartzCore
 import AppKit
 import CoreGraphics
 import Foundation
-import IOKit.pwr_mgt
 import ZeroKitCore
 import ZeroKitMac
 import ZeroKitUI
@@ -17,16 +16,11 @@ final class DashboardController: ZeroKitPageController {
     private var activeTheme: Theme = .apple
     private var snapshot: MonitorSnapshot?
     private var errorMessage: String?
-    private var powerError: String?
     private var lastSample: Date?
     private var pauseGeneration: UInt = 0
     private var paused = false {
         didSet { if paused { pauseGeneration &+= 1 } }
     }
-
-    private static let nullAssertionID = IOPMAssertionID(kIOPMNullAssertionID)
-    private var assertionID: IOPMAssertionID = DashboardController.nullAssertionID
-    private var keepAwakeActive: Bool = false
 
     private var history = DashboardHistory()
     private var metric: Metric = .cpu
@@ -65,7 +59,6 @@ final class DashboardController: ZeroKitPageController {
         bloomTimer = nil
         pollTimer = nil
         poller.stop()
-        releaseKeepAwake()
     }
 
     private func pollNow() {
@@ -89,40 +82,6 @@ final class DashboardController: ZeroKitPageController {
             }
             self.canvasView?.requestRender(immediateWake: true)
         }
-    }
-
-    private func toggleKeepAwake() {
-        powerError = nil
-        if keepAwakeActive {
-            releaseKeepAwake()
-        } else {
-            var newID: IOPMAssertionID = Self.nullAssertionID
-            let ret = IOPMAssertionCreateWithName(
-                kIOPMAssertionTypePreventUserIdleSystemSleep as CFString,
-                IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                "Nadi keeping Mac awake" as CFString,
-                &newID
-            )
-            if ret == kIOReturnSuccess && newID != Self.nullAssertionID {
-                assertionID = newID
-                keepAwakeActive = true
-            } else {
-                powerError = String(format: "Keep Awake assertion failed (0x%x)", ret)
-            }
-        }
-        canvasView?.requestRender(immediateWake: true)
-    }
-
-    private func releaseKeepAwake() {
-        if assertionID != Self.nullAssertionID {
-            let ret = IOPMAssertionRelease(assertionID)
-            if ret != kIOReturnSuccess && ret != kIOReturnNotFound {
-                powerError = "Release failed. Click Awake to retry."
-                return
-            }
-            assertionID = Self.nullAssertionID
-        }
-        keepAwakeActive = false
     }
 
     // MARK: - ZeroKitPageController
@@ -169,7 +128,6 @@ final class DashboardController: ZeroKitPageController {
         case "btn.pause":
             paused.toggle()
             if !paused { pollNow() }
-        case "btn.awake": toggleKeepAwake()
         case "btn.refresh": pollNow()
         case "theme": canvasView?.isLightMode.toggle()
         default:
@@ -194,7 +152,7 @@ final class DashboardController: ZeroKitPageController {
             if key == "\u{1b}" { perform("close") }
             return key == "\u{1b}"
         }
-        let keys = ["a": "btn.awake", "r": "btn.refresh", "p": "btn.pause", " ": "btn.pause",
+        let keys = ["r": "btn.refresh", "p": "btn.pause", " ": "btn.pause",
                     "t": "theme", "i": "panel.5", "?": "panel.6"]
         if let action = keys[key] { perform(action); return true }
         guard let n = Int(key), (1...5).contains(n) else { return false }
@@ -208,7 +166,7 @@ final class DashboardController: ZeroKitPageController {
         ctx.drawsDefaultFocusRing = true
         let view = LivingView(ctx: ctx, light: isLightMode, hover: hoveredID, focus: focusedID,
                               enabled: panel == nil)
-        let data = DashboardData(s: snapshot, awake: keepAwakeActive)
+        let data = DashboardData(s: snapshot)
         let bounds = CGRect(origin: .zero, size: viewportPt)
         ctx.addRect(bounds, fill: view.bg, layer: .baseChrome)
         let w = bounds.width
@@ -234,7 +192,7 @@ final class DashboardController: ZeroKitPageController {
         view.cores(CGRect(x: 0, y: coreY, width: w, height: coreH), data, rows)
         view.groups(CGRect(x: 0, y: groupY, width: w, height: footerY - groupY), data)
         var status = paused ? "Dijeda" : (lastSample == nil ? "Memuat…" : "Aktif · 2 dtk")
-        if let error = powerError ?? errorMessage {
+        if let error = errorMessage {
             let age = lastSample.map { "\(max(0, Int(-$0.timeIntervalSinceNow))) dtk lalu · " } ?? ""
             status = age + error
         } else if !data.alerts.isEmpty {
@@ -242,7 +200,7 @@ final class DashboardController: ZeroKitPageController {
         } else if let s = snapshot {
             status += "     macOS \(s.macos_version ?? "—") · \(s.processes.map { String($0) } ?? "—") proses · \(data.thermal)"
         }
-        view.footer(w, footerY, status, !data.alerts.isEmpty || powerError != nil || errorMessage != nil)
+        view.footer(w, footerY, status, !data.alerts.isEmpty || errorMessage != nil)
         if let panel, let index = Int(panel) {
             view.sheet(bounds, index, data.rows(panel), accent, &scrollY)
         }

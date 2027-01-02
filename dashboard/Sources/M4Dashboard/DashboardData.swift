@@ -5,7 +5,6 @@ struct DashboardData {
     static let names = ["Memori", "Jaringan", "SSD & SMART", "Daya & kipas",
                         "Aktivitas GPU", "Inventaris sistem", "Pintasan"]
     let s: MonitorSnapshot?
-    let awake: Bool
 
     private func number<T>(_ value: T?, _ suffix: String = "") -> String {
         value.map { "\($0)\(suffix)" } ?? "—"
@@ -111,7 +110,7 @@ struct DashboardData {
             return [("", "Pendinginan"), ("Termal", thermal), ("Kipas", number(s?.fan_rpm, " RPM")),
                     ("Maksimum", number(s?.fan_max_rpm, " RPM")), ("Kecepatan", MonitorFormat.percent(speed)),
                     ("", "Daya"), ("Sumber", s?.power_source ?? "—"), ("Rating adaptor", number(s?.adapter_rating_w, " W")),
-                    ("Low Power Mode", lowPower), ("Keep Awake", awake ? "On" : "Off")]
+                    ("Low Power Mode", lowPower)]
         case "4":
             return [("", "IOAccelerator"), ("Device", MonitorFormat.percent(s?.gpu_percent)),
                     ("Renderer", MonitorFormat.percent(s?.gpu_renderer_percent)), ("Tiler", MonitorFormat.percent(s?.gpu_tiler_percent))]
@@ -130,7 +129,7 @@ struct DashboardData {
         default:
             return [("", "Navigasi"), ("CPU / GPU / Memori", "1 / 2 / 3"), ("Unduh / Kipas", "4 / 5"),
                     ("Inventaris", "I"), ("Tutup detail", "Esc"), ("", "Kontrol"), ("Jeda / lanjut", "P atau Spasi"),
-                    ("Segarkan", "R"), ("Keep Awake", "A"), ("Tema", "T"), ("Inspector", "⌥⌘I")]
+                    ("Segarkan", "R"), ("Tema", "T"), ("Inspector", "⌥⌘I")]
         }
     }
 }
