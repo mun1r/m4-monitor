@@ -953,7 +953,50 @@ static void test_living_views(void) {
     assert(state.samples == 60);
 }
 
+static void test_sensor_navigation(void) {
+    TuiState state = {.interval_s = 2};
+    state.snap = snapshot_empty();
+    char raw[32768], plain[32768];
+    StrBuf out;
+    for (int i = 0; i < 2; i++) {
+        tui_record_sample(&state, i * 2000);
+        sb_init(&out, raw, sizeof(raw));
+        render_frame(&state, 120, 30, &out);
+        strip_ansi(raw, plain, sizeof(plain));
+        assert(contains(plain, "CPU [1]") && contains(plain, "NETWORK [4]"));
+        assert(contains(plain, "FAN [7]") && contains(plain, "SMART [8]"));
+        assert(contains(plain, i ? "No readings" : "Waiting for data"));
+    }
+    state.ascii = true;
+    state.compact = true;
+    state.snap.total_memory = 16;
+    state.snap.mem_used = 8;
+    state.snap.root_total = 4;
+    state.snap.root_used = 1;
+    sb_init(&out, raw, sizeof(raw));
+    render_frame(&state, 120, 30, &out);
+    strip_ansi(raw, plain, sizeof(plain));
+    assert(contains(plain, "50.0%") && contains(plain, "25.0%"));
+    state.compact = false;
+    sb_init(&out, raw, sizeof(raw));
+    render_frame(&state, 80, 24, &out);
+    strip_ansi(raw, plain, sizeof(plain));
+    assert(contains(plain, "[1] CPU") && contains(plain, "[8] SMART"));
+    assert(max_line_cols(raw) <= 80);
+    assert(handle_key_byte(&state, 'p') == KEY_REDRAW);
+    assert(handle_key_byte(&state, '6') == KEY_REDRAW);
+    strcpy(state.snap.model, "Mac Alpha Beta Gamma");
+    sb_init(&out, raw, sizeof(raw));
+    render_frame(&state, 20, 8, &out);
+    strip_ansi(raw, plain, sizeof(plain));
+    assert(contains(plain, "Paused") && contains(plain, "Beta Gamma"));
+    assert(!contains(plain, "Alpha Bet"));
+    assert(handle_key_byte(&state, 27) == KEY_REDRAW);
+    assert(state.paused && !state.panel);
+}
+
 int main(void) {
+    test_sensor_navigation();
     test_living_views();
     test_live_contracts();
     test_formatters();
@@ -971,6 +1014,6 @@ int main(void) {
     test_term_dequeue_and_sample_guards();
     test_strbuf_sleep_and_ascii_sanitization();
     test_standards_compliance();
-    printf("monitor_test: 17 passed, 0 failed\n");
+    printf("monitor_test: 18 passed, 0 failed\n");
     return 0;
 }

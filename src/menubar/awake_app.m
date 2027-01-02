@@ -1,6 +1,6 @@
 /* Standalone macOS AppKit + IOKit Keep Awake menu bar utility (Ember). */
 #import <AppKit/AppKit.h>
-#import <QuartzCore/QuartzCore.h>
+#include <math.h>
 #import <IOKit/pwr_mgt/IOPMLib.h>
 #include <dispatch/dispatch.h>
 #include <signal.h>
@@ -49,6 +49,7 @@ static dispatch_source_t make_terminate_signal_source(int sig) {
 
 @interface EmberSurface : NSView
 @property(nonatomic) CGFloat progress;
+@property(nonatomic) BOOL active;
 @end
 
 @implementation EmberSurface
@@ -56,7 +57,10 @@ static dispatch_source_t make_terminate_signal_source(int sig) {
 
 - (void)drawRect:(NSRect)dirty {
     [super drawRect:dirty];
-    NSColor *orange = [NSColor colorWithSRGBRed:0.95 green:0.36 blue:0.12 alpha:1];
+    BOOL opaque = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency;
+    [[NSColor.windowBackgroundColor colorWithAlphaComponent:opaque ? 1 : 0.82] setFill];
+    NSRectFill(dirty);
+    NSColor *orange = self.active ? NSColor.systemOrangeColor : NSColor.secondaryLabelColor;
     NSBezierPath *tile = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(18, 60, 313, 102)
                                                         xRadius:18 yRadius:18];
     [[orange colorWithAlphaComponent:0.11] setFill];
@@ -86,13 +90,69 @@ static NSTextField *caption(NSView *parent, NSRect frame, NSString *text, CGFloa
     return field;
 }
 
-static NSButton *control(NSView *parent, NSRect frame, NSString *title, id target, SEL action) {
-    NSButton *button = [NSButton buttonWithTitle:title target:target action:action];
-    button.frame = frame;
+// Let AppKit track the press and keyboard focus. Draw both sides of the
+// contrast pair in the same appearance, including after a theme change.
+@interface EmberButton : NSButton
+@property(nonatomic) BOOL preset;
+@property(nonatomic) BOOL chosen;
+@property(nonatomic, copy) NSString *shortcut;
+@end
+
+@implementation EmberButton
+- (BOOL)allowsVibrancy { return NO; }
+
+- (void)drawRect:(NSRect)dirty {
+    (void)dirty;
+    BOOL pressed = [(NSButtonCell *)self.cell isHighlighted];
+    BOOL contrast = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast;
+    NSBezierPath *shape = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 0.5, 0.5)
+                                                        xRadius:9 yRadius:9];
+    NSColor *ink = NSColor.labelColor;
+    if (self.chosen) {
+        ink = NSColor.whiteColor;
+        [[NSColor colorWithSRGBRed:0.69 green:0.22 blue:0.05 alpha:1] setFill];
+        [shape fill];
+    } else if (self.preset) {
+        [[NSColor.labelColor colorWithAlphaComponent:0.065] setFill];
+        [shape fill];
+    }
+    if (pressed) {
+        [[ink colorWithAlphaComponent:0.14] setFill];
+        [shape fill];
+    }
+    if (self.preset && contrast) {
+        [NSColor.labelColor setStroke];
+        [shape stroke];
+    }
+    if (self.shortcut) {
+        NSRect imageRect = NSMakeRect(8, NSMidY(self.bounds)-9, 18, 18);
+        [self.image drawInRect:imageRect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver
+                      fraction:1 respectFlipped:YES hints:nil];
+        NSDictionary *keys = @{NSFontAttributeName:[NSFont systemFontOfSize:12],
+                               NSForegroundColorAttributeName:contrast ? ink : NSColor.secondaryLabelColor};
+        NSSize size = [self.shortcut sizeWithAttributes:keys];
+        [self.shortcut drawAtPoint:NSMakePoint(NSWidth(self.bounds)-size.width-9,
+                                               floor((NSHeight(self.bounds)-size.height)/2))
+                    withAttributes:keys];
+    }
+    NSDictionary *attributes = @{NSFontAttributeName:self.font ?: [NSFont systemFontOfSize:13],
+                                  NSForegroundColorAttributeName:ink};
+    NSSize size = [self.title sizeWithAttributes:attributes];
+    CGFloat x = self.shortcut ? 35 : floor((NSWidth(self.bounds)-size.width)/2);
+    [self.title drawAtPoint:NSMakePoint(x, floor((NSHeight(self.bounds)-size.height)/2))
+            withAttributes:attributes];
+}
+@end
+
+static EmberButton *control(NSView *parent, NSRect frame, NSString *title, id target, SEL action) {
+    EmberButton *button = [[EmberButton alloc] initWithFrame:frame];
+    [button setButtonType:NSButtonTypeMomentaryPushIn];
+    button.title = title;
+    button.target = target;
+    button.action = action;
     button.bordered = NO;
     button.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
-    button.wantsLayer = YES;
-    button.layer.cornerRadius = 9;
+    [button setAccessibilityLabel:title];
     [parent addSubview:button];
     return button;
 }
@@ -110,7 +170,7 @@ static NSButton *control(NSView *parent, NSRect frame, NSString *title, id targe
 @property (nonatomic, strong) NSTextField *timeTitle;
 @property (nonatomic, strong) NSTextField *modeTitle;
 @property (nonatomic, strong) NSTextField *endTitle;
-@property (nonatomic, copy) NSArray<NSButton *> *presets;
+@property (nonatomic, copy) NSArray<EmberButton *> *presets;
 @property (nonatomic) int64_t lastDuration;
 @property (nonatomic, strong) NSMenuItem *showCountdownItem;
 
@@ -271,7 +331,9 @@ static NSButton *control(NSView *parent, NSRect frame, NSString *title, id targe
     [self.power setAccessibilityLabel:@"Keep Awake"];
     [v addSubview:self.power];
     self.ringIcon = [[NSImageView alloc] initWithFrame:NSMakeRect(56, 95, 32, 32)];
-    self.ringIcon.contentTintColor = NSColor.systemOrangeColor;
+    self.ringIcon.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:24
+                                                                                  weight:NSFontWeightMedium];
+    [self.ringIcon setAccessibilityElement:NO];
     [v addSubview:self.ringIcon];
     self.modeTitle = caption(v, NSMakeRect(128, 72, 196, 19), @"", 13, YES);
     self.timeTitle = caption(v, NSMakeRect(126, 90, 200, 40), @"", 31, YES);
@@ -282,9 +344,12 @@ static NSButton *control(NSView *parent, NSRect frame, NSString *title, id targe
     for (NSUInteger i = 0; i < labels.count; i++) {
         NSRect frame = NSMakeRect(18 + 80*(i%4), 178 + 41*(i/4), 73, 34);
         SEL action = i == 7 ? @selector(promptCustomDuration:) : @selector(selectDurationPreset:);
-        NSButton *button = control(v, frame, labels[i], self, action);
+        EmberButton *button = control(v, frame, labels[i], self, action);
+        button.preset = YES;
+        [button setAccessibilityValue:@NO];
         button.tag = i == 7 ? -1 : kPresets[i].seconds;
         button.toolTip = i == 7 ? @"Custom Duration" : [NSString stringWithUTF8String:kPresets[i].title];
+        [button setAccessibilityLabel:button.toolTip];
         [buttons addObject:button];
     }
     self.presets = buttons;
@@ -295,18 +360,17 @@ static NSButton *control(NSView *parent, NSRect frame, NSString *title, id targe
 
     NSArray *titles = @[@"Open Nadi", @"Open m4-monitor"];
     for (NSUInteger i = 0; i < 2; i++) {
-        NSButton *b = control(v, NSMakeRect(18, 320 + 36*i, 268, 33), titles[i], self,
+        EmberButton *b = control(v, NSMakeRect(12, 320 + 36*i, 325, 34), titles[i], self,
                               i ? @selector(openMonitor:) : @selector(openNadi:));
-        b.alignment = NSTextAlignmentLeft;
+        b.shortcut = i ? @"⌘T" : @"⌘N";
         b.image = [NSImage imageWithSystemSymbolName:i ? @"terminal" : @"waveform.path.ecg"
                             accessibilityDescription:nil];
         b.imagePosition = NSImageLeading;
         b.keyEquivalent = i ? @"t" : @"n";
         b.keyEquivalentModifierMask = NSEventModifierFlagCommand;
-        caption(v, NSMakeRect(296, 329 + 36*i, 35, 18), i ? @"⌘T" : @"⌘N", 12, NO);
     }
     control(v, NSMakeRect(12, 402, 90, 30), @"Settings ▾", self, @selector(barOptions:));
-    caption(v, NSMakeRect(151, 409, 74, 18), @"v" M4_MONITOR_VERSION, 11, NO);
+    caption(v, NSMakeRect(122, 409, 105, 18), @"v" M4_MONITOR_VERSION, 11, NO).alignment = NSTextAlignmentCenter;
     NSButton *quit = control(v, NSMakeRect(242, 402, 94, 30), @"Quit Ember", self, @selector(quitApp:));
     quit.keyEquivalent = @"q";
     quit.keyEquivalentModifierMask = NSEventModifierFlagCommand;
@@ -394,32 +458,34 @@ static NSButton *control(NSView *parent, NSRect frame, NSString *title, id targe
     if (!self.surface) return;
     BOOL active = _awakeState.active;
     int64_t remaining = awake_remaining_s(&_awakeState, nowMs);
+    self.surface.active = active;
+    self.ringIcon.contentTintColor = active ? NSColor.systemOrangeColor : NSColor.secondaryLabelColor;
     self.power.state = active ? NSControlStateValueOn : NSControlStateValueOff;
-    self.modeTitle.stringValue = active ? (_awakeState.mode == AWAKE_MODE_SYSTEM ? @"System Only" : @"System & Display") : @"Keep Awake";
-    NSString *icon = active && _awakeState.mode == AWAKE_MODE_DISPLAY ? @"sun.max.fill" : @"cup.and.saucer";
+    self.modeTitle.stringValue = _awakeState.mode == AWAKE_MODE_SYSTEM ? @"System Only" : @"System & Display";
+    NSString *icon = !active ? @"moon" : _awakeState.mode == AWAKE_MODE_DISPLAY ? @"sun.max.fill" : @"cup.and.saucer.fill";
     self.ringIcon.image = [NSImage imageWithSystemSymbolName:icon accessibilityDescription:nil];
     if (active && _awakeState.duration_s > 0) {
         self.surface.progress = MIN(1.0, MAX(0.0, (double)remaining / _awakeState.duration_s));
         self.timeTitle.stringValue = [NSString stringWithFormat:@"%02lld:%02lld:%02lld",
             (long long)(remaining/3600), (long long)(remaining/60%60), (long long)(remaining%60)];
-        NSDate *end = [NSDate dateWithTimeIntervalSinceNow:remaining];
+        NSDate *end = [NSDate dateWithTimeIntervalSinceNow:MAX(0, _awakeState.expires_ms - nowMs) / 1000.0];
+        BOOL today = [NSCalendar.currentCalendar isDateInToday:end];
         self.endTitle.stringValue = [@"Until " stringByAppendingString:
-            [NSDateFormatter localizedStringFromDate:end dateStyle:NSDateFormatterShortStyle timeStyle:NSDateFormatterShortStyle]];
+            [NSDateFormatter localizedStringFromDate:end dateStyle:(today ? NSDateFormatterNoStyle : NSDateFormatterShortStyle) timeStyle:NSDateFormatterShortStyle]];
     } else {
         self.surface.progress = active ? 1 : 0;
         self.timeTitle.stringValue = active ? @"∞" : @"Off";
-        self.endTitle.stringValue = active ? @"Until Disabled" : @"Allow automatic sleep";
+        self.endTitle.stringValue = active ? @"Until Disabled" : @"Automatic sleep allowed";
     }
     self.surface.needsDisplay = YES;
     self.scope.selectedSegment = _awakeState.mode;
     BOOL matched = NO;
-    for (NSButton *button in self.presets) {
+    for (EmberButton *button in self.presets) {
         BOOL chosen = active && (button.tag == _awakeState.duration_s || (button.tag == -1 && !matched));
         matched |= chosen;
-        button.layer.backgroundColor = (chosen ? [NSColor colorWithWhite:0.16 alpha:1] : NSColor.quaternaryLabelColor).CGColor;
-        button.attributedTitle = [[NSAttributedString alloc] initWithString:button.title
-            attributes:@{NSForegroundColorAttributeName: chosen ? NSColor.whiteColor : NSColor.labelColor,
-                         NSFontAttributeName: button.font ?: [NSFont systemFontOfSize:12]}];
+        if (button.chosen == chosen) continue;
+        button.chosen = chosen;
+        button.needsDisplay = YES;
         [button setAccessibilityValue:@(chosen)];
     }
     self.showCountdownItem.state = _showCountdownInBar ? NSControlStateValueOn : NSControlStateValueOff;
