@@ -28,6 +28,8 @@ final class DashboardController: ZeroKitPageController {
     private var panel: String?
     private var scrollY = ScrollAxisState()
     private var phase = 0.0
+    private var hue = 163.0
+    private var targetHue: Double { [163, 268, 36, 204, 154][metric.rawValue] }
     private var bloomTimer: Timer?
     private var lastBloom = 0.0
 
@@ -98,7 +100,9 @@ final class DashboardController: ZeroKitPageController {
               let value = history.samples.last?[metric] else { return }
         let now = CACurrentMediaTime()
         let strength = min(1, value / maximum(metric))
-        phase += min(0.08, now - lastBloom) * (0.52 + strength * 1.2)
+        let dt = min(0.08, now - lastBloom)
+        hue += (targetHue - hue) * (1 - exp(-dt * 18))
+        phase += dt * (0.4 + strength * 0.95)
         lastBloom = now
         canvasView.requestRender()
     }
@@ -179,7 +183,7 @@ final class DashboardController: ZeroKitPageController {
         let cores = snapshot?.cpu_cores ?? []
         let cols = max(1, Int((w - 200) / 49))
         let rows = max(1, (cores.count + cols - 1) / cols)
-        let coreH = min(h * 0.32, 26 + CGFloat(rows) * 53)
+        let coreH = min(h * 0.27, 26 + CGFloat(rows) * 53)
         let footerY = h - 48
         let groupY = footerY - min(196, h * 0.28)
         let coreY = groupY - coreH
@@ -188,24 +192,30 @@ final class DashboardController: ZeroKitPageController {
         let accent = view.tones[metric.rawValue]
         let size = min(248, w * 0.245, heroH - 6)
         let flower = CGRect(x: w * 0.13 - size / 2, y: 66 + (heroH - size) / 2, width: size, height: size)
-        view.bloom(flower, metric, phase, min(1, (history.samples.last?[metric] ?? 0) / maximum(metric)))
-        view.hit("flower", flower, "Metrik berikutnya")
+        let still = paused || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || errorMessage != nil
+        view.bloom(flower, metric, still ? targetHue : hue, phase, min(1, (history.samples.last?[metric] ?? 0) / maximum(metric)))
+        view.hit("flower", flower, localText("Metrik berikutnya", "Next metric"))
         let chart = CGRect(x: w * 0.264, y: 66, width: w * 0.39, height: heroH)
         // Keep the bloom tied to physical load even as the plot zooms in.
         let limit = limits[metric.rawValue]
         view.chart(chart, history, metric, limit, panel == nil ? pointerPt : nil,
                    paused || errorMessage != nil)
         view.metrics(CGRect(x: w * 0.68, y: 66, width: w * 0.32 - 18, height: heroH), history, metric, limits)
-        view.cores(CGRect(x: 0, y: coreY, width: w, height: coreH), data, rows)
+        let strip = CGRect(x: 0, y: coreY, width: w, height: coreH)
+        if metric == .cpu {
+            view.cores(strip, data, rows)
+        } else {
+            view.context(strip, metric, data)
+        }
         view.groups(CGRect(x: 0, y: groupY, width: w, height: footerY - groupY), data, panel == nil ? pointerPt : nil)
-        var status = paused ? "Dijeda" : (lastSample == nil ? "Memuat…" : "Aktif · 2 dtk")
+        var status = paused ? localText("Dijeda", "Paused") : (lastSample == nil ? localText("Memuat…", "Loading…") : localText("Aktif · 2 dtk", "Live · 2 s"))
         if let error = errorMessage {
-            let age = lastSample.map { "\(max(0, Int(-$0.timeIntervalSinceNow))) dtk lalu · " } ?? ""
+            let age = lastSample.map { "\(max(0, Int(-$0.timeIntervalSinceNow)))" + localText(" dtk lalu · ", " s ago · ") } ?? ""
             status = age + error
         } else if !data.alerts.isEmpty {
             status += " · " + data.alerts.joined(separator: " · ")
         } else if let s = snapshot {
-            status += "     macOS \(s.macos_version ?? "—") · \(s.processes.map { String($0) } ?? "—") proses · \(data.thermal)"
+            status += "     macOS \(s.macos_version ?? "—") · \(s.processes.map { String($0) } ?? "—") \(localText("proses", "processes")) · \(MonitorFormat.uptime(s.uptime_seconds))"
         }
         view.footer(w, footerY, status, !data.alerts.isEmpty || errorMessage != nil, paused || lastSample == nil)
         if let panel, let index = Int(panel) {

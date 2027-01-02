@@ -128,13 +128,13 @@ struct MonitorSnapshot: Codable, Sendable {
 
 enum MonitorFormat {
     static func swap(used: Int64?, total: Int64?) -> String {
-        guard let total, total >= 0 else { return "Swap: --" }
-        if total == 0 { return "Swap: Belum dialokasikan" }
+        guard let total, total >= 0 else { return "Swap: —" }
+        if total == 0 { return localText("Swap: Belum dialokasikan", "Swap: Not allocated") }
         return "Swap: \(bytes(used)) / \(bytes(total))"
     }
 
     static func bytes(_ v: Int64?) -> String {
-        guard let v, v >= 0 else { return "--" }
+        guard let v, v >= 0 else { return "—" }
         let d = Double(v)
         let kib = 1024.0
         let mib = kib * 1024.0
@@ -148,12 +148,12 @@ enum MonitorFormat {
     }
 
     static func rate(_ bps: Int64?) -> String {
-        guard let bps, bps >= 0 else { return "--" }
-        return bytes(bps) + "/s"
+        guard let bps, bps >= 0 else { return "—" }
+        return Metric.download.format(Double(bps) / 1_000_000)
     }
 
     static func linkSpeed(_ bps: Int64?) -> String {
-        guard let bps, bps > 0 else { return "--" }
+        guard let bps, bps > 0 else { return "—" }
         let d = Double(bps)
         if d >= 1e9 {
             let g = d / 1e9
@@ -166,12 +166,12 @@ enum MonitorFormat {
     }
 
     static func percent(_ v: Double?) -> String {
-        guard let v, v.isFinite, v >= 0 else { return "--" }
+        guard let v, v.isFinite, v >= 0 else { return "—" }
         return String(format: "%.1f%%", min(100, v))
     }
 
     static func count(_ v: Int64?) -> String {
-        guard let v, v >= 0 else { return "--" }
+        guard let v, v >= 0 else { return "—" }
         let d = Double(v)
         if d >= 1e6 { return String(format: "%.1fM", d / 1e6) }
         if d >= 1e3 { return String(format: "%.1fK", d / 1e3) }
@@ -179,10 +179,15 @@ enum MonitorFormat {
     }
 
     static func uptime(_ sec: Int64?) -> String {
-        guard let sec, sec >= 0 else { return "--" }
+        guard let sec, sec >= 0 else { return "—" }
         let d = sec / 86400
         let h = (sec % 86400) / 3600
         let m = (sec % 3600) / 60
+        if useIndonesian {
+            if d > 0 { return "\(d) hr \(h) j \(m) mnt" }
+            if h > 0 { return "\(h) j \(m) mnt" }
+            return "\(m) mnt"
+        }
         if d > 0 { return "\(d)d \(h)h \(m)m" }
         if h > 0 { return "\(h)h \(m)m" }
         return "\(m)m"
@@ -190,17 +195,17 @@ enum MonitorFormat {
 
     static func loadAvg(_ vals: [Double?]?) -> String {
         guard let vals, vals.count >= 3,
-              let a = vals[0], let b = vals[1], let c = vals[2] else { return "--" }
+              let a = vals[0], let b = vals[1], let c = vals[2] else { return "—" }
         return String(format: "%.2f %.2f %.2f", a, b, c)
     }
 
     static func tbX100(_ v: Int64?) -> String {
-        guard let v, v >= 0 else { return "--" }
+        guard let v, v >= 0 else { return "—" }
         return String(format: "%.2f TB", Double(v) / 100.0)
     }
 
     static func memPair(used: Int64?, total: Int64?) -> String {
-        guard let used, used >= 0, let total, total > 0 else { return "--" }
+        guard let used, used >= 0, let total, total > 0 else { return "—" }
         let gib: Int64 = 1024 * 1024 * 1024
         if total >= gib && total % gib == 0 {
             return String(format: "%.1f / %lld GiB", Double(used) / Double(gib), total / gib)
@@ -270,7 +275,7 @@ final class SnapshotPoller {
 
     private func launch() throws {
         guard let bin = binary ?? Self.resolveBinaryPath() else {
-            throw failure("Install m4-monitor or set M4_MONITOR_BIN")
+            throw failure(localText("Pasang m4-monitor atau atur M4_MONITOR_BIN", "Install m4-monitor or set M4_MONITOR_BIN"))
         }
         let child = Process()
         let requests = Pipe(), responses = Pipe()
@@ -281,7 +286,7 @@ final class SnapshotPoller {
         child.standardError = FileHandle.standardError
         // Keep a closed child pipe from terminating the UI.
         guard fcntl(requests.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) != -1 else {
-            throw failure("Cannot configure sampler pipe")
+            throw failure(localText("Gagal menyiapkan saluran data", "Cannot configure sampler pipe"))
         }
         try child.run()
         down.base = down.last
@@ -303,7 +308,7 @@ final class SnapshotPoller {
             if count < 0 && errno == EINTR { continue }
             guard count > 0 else {
                 throw NSError(domain: "M4Dashboard", code: 2, userInfo: [
-                    NSLocalizedDescriptionKey: "Sampler exited. Update m4-monitor and retry."
+                    NSLocalizedDescriptionKey: localText("Pengambilan data berhenti. Perbarui m4-monitor dan coba lagi.", "Sampler exited. Update m4-monitor and retry.")
                 ])
             }
             data.append(contentsOf: chunk.prefix(count))
@@ -319,7 +324,7 @@ final class SnapshotPoller {
         pending = completion
         do {
             if process == nil { try launch() }
-            guard process != nil, let output, let input else { throw failure("Sampler unavailable") }
+            guard process != nil, let output, let input else { throw failure(localText("Pengambil data tidak tersedia", "Sampler unavailable")) }
             try input.write(contentsOf: Data([10]))
             let id = UUID()
             requestID = id
@@ -333,7 +338,7 @@ final class SnapshotPoller {
             timeout = Task { [weak self, deadline] in
                 do { try await Task.sleep(for: deadline) } catch { return }
                 guard let self, !Task.isCancelled else { return }
-                self.finish(.failure(self.failure("Sampler timeout")))
+                self.finish(.failure(self.failure(localText("Waktu pengambilan data habis", "Sampler timeout"))))
             }
         } catch { finish(.failure(error)) }
     }
@@ -447,8 +452,35 @@ struct DashboardHistory {
         }
     }
 
+    func position(_ index: Int) -> Double {
+        guard let first = samples.first, let last = samples.last else { return 0 }
+        let duration = last.time.timeIntervalSince(first.time)
+        guard duration > 0 else { return 1 }
+        return min(1, max(0, samples[index].time.timeIntervalSince(first.time) / duration))
+    }
+
+    func nearest(_ fraction: Double) -> Int? {
+        samples.indices.min { abs(position($0) - fraction) < abs(position($1) - fraction) }
+    }
+
+    func gap(before index: Int) -> Bool {
+        guard index > 0 else { return false }
+        let delta = samples[index].time.timeIntervalSince(samples[index - 1].time)
+        return delta > 4 || delta < 0
+    }
+
     var span: Int {
         guard let a = samples.first, let b = samples.last else { return 0 }
         return max(0, Int(b.time.timeIntervalSince(a.time).rounded()))
     }
+}
+
+
+// Respect the first supported language in the macOS preference list.
+private let useIndonesian = Bundle.preferredLocalizations(
+    from: ["en", "id"], forPreferences: Locale.preferredLanguages
+).first == "id"
+
+func localText(_ indonesian: String, _ english: String) -> String {
+    useIndonesian ? indonesian : english
 }

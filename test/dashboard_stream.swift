@@ -15,8 +15,8 @@ struct DashboardStreamTest {
 
     @MainActor
     static func main() async throws {
-        precondition(MonitorFormat.swap(used: 0, total: 0) == "Swap: Belum dialokasikan")
-        precondition(MonitorFormat.swap(used: nil, total: nil) == "Swap: --")
+        precondition(MonitorFormat.swap(used: 0, total: 0) == localText("Swap: Belum dialokasikan", "Swap: Not allocated"))
+        precondition(MonitorFormat.swap(used: nil, total: nil) == "Swap: —")
         precondition(MonitorFormat.swap(used: 0, total: 1024) == "Swap: 0 B / 1.0 KiB")
         var history = DashboardHistory()
         let start = Date(timeIntervalSince1970: 0)
@@ -36,8 +36,13 @@ struct DashboardStreamTest {
         zoom.append([99, nil, nil, nil, nil, nil], at: start.addingTimeInterval(2))
         precondition(zoom.chartLimit(.cpu, physicalLimit: 100) == 100)
         precondition(zoom.stats(.gpu).count == 1)
+        zoom.append([1, 1, 1, 1, 1, 1], at: start.addingTimeInterval(20))
+        precondition(zoom.position(1) == 0.1 && zoom.nearest(0.25) == 1)
+        precondition(!zoom.gap(before: 1) && zoom.gap(before: 2))
+        precondition(MonitorFormat.rate(1250000) == Metric.download.format(1.25))
+        precondition(MonitorFormat.rate(nil) == "—")
         let fixture = Data("""
-        {"cpu_percent":0,"memory_used_bytes":1073741824,"network_down_bps":1250000,"fan_rpm":1200,"power_source":"AC Power","low_power_mode":false,"memory_app_bytes":512}
+        {"cpu_percent":0,"memory_used_bytes":1073741824,"network_down_bps":1250000,"gpu_renderer_percent":0,"gpu_tiler_percent":12,"fan_max_rpm":4800,"fan_rpm":1200,"power_source":"AC Power","low_power_mode":false,"memory_app_bytes":512}
         """.utf8)
         let reading = try JSONDecoder().decode(MonitorSnapshot.self, from: fixture)
         history.record(reading, at: start.addingTimeInterval(2))
@@ -51,9 +56,13 @@ struct DashboardStreamTest {
         precondition(history.stats(.cpu).peak == 59 && history.stats(.cpu).average == 29.5)
         let data = DashboardData(s: reading)
         precondition(data.summaries.count == 4)
-        precondition(data.power == "Daya AC" && data.lowPower == "Nonaktif")
+        precondition(data.context(.gpu).map { $0.1 } == ["—", "0.0%", "12.0%"])
+        precondition(data.context(.memory).count == 5)
+        precondition(data.context(.download)[0].1 == data.summaries[1][0].1)
+        precondition(data.context(.fan)[2].1 == "25.0%")
+        precondition(data.power == localText("Daya AC", "AC power") && data.lowPower == localText("Nonaktif", "Off"))
         precondition(data.memorySegments[0] == 512 && data.memorySegments.count == DashboardData.memoryLabels.count)
-        precondition(data.rows("3").contains { $0.0 == "Mode hemat daya" && $0.1 == data.lowPower })
+        precondition(data.rows("3").contains { $0.0 == localText("Mode hemat daya", "Low power mode") && $0.1 == data.lowPower })
         precondition(!data.rows("3").contains { $0.0 == "Keep Awake" })
         precondition(!data.rows("help").contains { $0.1 == "A" })
         for index in DashboardData.names.indices {
@@ -107,7 +116,7 @@ struct DashboardStreamTest {
             _ = try await sample(hung)
             fatalError("Hung sampler accepted")
         } catch {
-            precondition(error.localizedDescription == "Sampler timeout")
+            precondition(error.localizedDescription == localText("Waktu pengambilan data habis", "Sampler timeout"))
         }
     }
 }
