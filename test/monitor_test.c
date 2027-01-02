@@ -885,6 +885,7 @@ static void test_living_views(void) {
     tui_record_sample(&state, 0);
     for (int i = 1; i <= 60; i++) {
         state.snap.cpu_x10 = i == 1 ? 0 : i == 60 ? 500 : -1;
+        state.snap.net_down = INT64_MAX;
         tui_record_sample(&state, 2000*i);
     }
     assert(state.samples == 60 && state.times[0] == 2000);

@@ -648,15 +648,27 @@ static const char *measurement(int channel, int64_t value, char *buf, size_t siz
 
 static int64_t statistics(const TuiState *s, int channel, char *out, size_t size) {
     int64_t peak = -1;
-    long double mean = 0;
     int count = 0;
     for (size_t i = 0; i < s->samples; i++) {
         int64_t value = s->values[i][channel];
         if (value < 0) continue;
         if (value > peak) peak = value;
-        mean += ((long double)value - mean) / ++count;
+        count++;
     }
-    int64_t avg = count ? (mean >= INT64_MAX - 1.0L ? peak : (int64_t)(mean + 0.5L)) : -1;
+    /* Sum quotients separately so even 60 INT64_MAX readings fit.
+     * The combined remainder is less than count squared. */
+    int64_t avg = -1;
+    if (count) {
+        avg = 0;
+        int64_t remainder = 0;
+        for (size_t i = 0; i < s->samples; i++) {
+            int64_t value = s->values[i][channel];
+            if (value < 0) continue;
+            avg += value / count;
+            remainder += value % count;
+        }
+        avg += (remainder + count / 2) / count;
+    }
     char a[40], b[40];
     snprintf(out, size, "Avg %s   Peak %s", measurement(channel, avg, a, sizeof(a)),
              measurement(channel, peak, b, sizeof(b)));
