@@ -1,4 +1,4 @@
-/* Pure C11 Keep Awake state machine, duration parser, and metric summaries. */
+/* Pure C11 Keep Awake state machine, duration parser, and countdown formatting. */
 #ifndef M4_MONITOR_AWAKE_H
 #define M4_MONITOR_AWAKE_H
 
@@ -6,7 +6,6 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "cli.h"
-#include "snapshot.h"
 
 #define AWAKE_MAX_DURATION_S (7LL * 24LL * 60LL * 60LL)
 
@@ -22,12 +21,6 @@ typedef struct {
     int64_t expires_ms;
 } AwakeState;
 
-typedef struct {
-    char line1[128];
-    char line2[128];
-    char bar_compact[64];
-} AwakeMetricsSummary;
-
 void awake_init(AwakeState *st, AwakeMode initial_mode);
 void awake_start(AwakeState *st, AwakeMode mode, int64_t duration_s, int64_t now_ms);
 void awake_stop(AwakeState *st);
@@ -41,9 +34,7 @@ int64_t awake_parse_duration_s(const char *raw);
 
 void awake_format_menu_label(const AwakeState *st, int64_t now_ms, char *buf, size_t cap);
 void awake_format_menubar_title(const AwakeState *st, int64_t now_ms,
-                                bool show_countdown, bool show_metrics,
-                                const AwakeMetricsSummary *metrics,
-                                char *buf, size_t cap);
-void awake_format_metrics(const Snapshot *snap, AwakeMetricsSummary *out);
+                                bool show_countdown, char *buf, size_t cap);
+
 
 #endif /* M4_MONITOR_AWAKE_H */

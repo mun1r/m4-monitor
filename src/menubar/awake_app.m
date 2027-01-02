@@ -7,12 +7,10 @@
 #include <stdio.h>
 #include <string.h>
 #include "awake.h"
-#include "sampler_internal.h"
-#include "snapshot.h"
+#include <time.h>
 
 static NSString *const kPrefAwakeMode = @"AwakeMode";
 static NSString *const kPrefShowCountdown = @"ShowCountdownInBar";
-static NSString *const kPrefShowMetrics = @"ShowMetricsInBar";
 
 static const struct {
     const char *title;
@@ -28,8 +26,8 @@ static const struct {
 };
 
 static int64_t monotonic_ms(void) {
-    double s = probe_continuous_seconds();
-    return s >= 0.0 ? (int64_t)(s * 1000.0) : 0;
+    // Darwin's monotonic clock includes time spent asleep.
+    return (int64_t)(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) / 1000000);
 }
 
 static void activate_app_for_dialog(void) {
@@ -49,27 +47,12 @@ static dispatch_source_t make_terminate_signal_source(int sig) {
     return src;
 }
 
-// Keep the view independent of IOKit. All sampling is delivered on the main queue.
-@interface EmberSurface : NSView {
-    double _samples[3][32];
-    NSUInteger _count;
-}
+@interface EmberSurface : NSView
 @property(nonatomic) CGFloat progress;
-- (void)record:(const Snapshot *)sample;
 @end
 
 @implementation EmberSurface
 - (BOOL)isFlipped { return YES; }
-
-- (void)record:(const Snapshot *)sample {
-    double latest[] = { sample->cpu_x10, sample->mem_used, sample->net_down };
-    for (NSUInteger i = 0; i < 3; i++) {
-        if (_count == 32) memmove(_samples[i], _samples[i]+1, 31*sizeof(double));
-        _samples[i][MIN(_count, 31)] = latest[i];
-    }
-    if (_count < 32) _count++;
-    self.needsDisplay = YES;
-}
 
 - (void)drawRect:(NSRect)dirty {
     [super drawRect:dirty];
@@ -89,25 +72,7 @@ static dispatch_source_t make_terminate_signal_source(int sig) {
     }
     [NSColor.separatorColor setFill];
     NSRectFill(NSMakeRect(18, 316, 313, 1));
-    NSRectFill(NSMakeRect(18, 455, 313, 1));
-    NSArray<NSColor *> *colors = @[NSColor.systemTealColor, NSColor.systemOrangeColor, NSColor.systemBlueColor];
-    for (NSUInteger i = 0; i < 3; i++) {
-        double peak = 1;
-        for (NSUInteger k = 0; k < _count; k++) peak = MAX(peak, _samples[i][k]);
-        NSBezierPath *path = [NSBezierPath bezierPath];
-        BOOL drawing = NO;
-        for (NSUInteger k = 0; k < _count; k++) {
-            double v = _samples[i][k];
-            if (v < 0) { drawing = NO; continue; }
-            NSPoint point = NSMakePoint(18 + 106*i + 3*(32-_count+k), 421 - 24*v/peak);
-            if (drawing) [path lineToPoint:point];
-            else [path moveToPoint:point];
-            drawing = YES;
-        }
-        path.lineWidth = 1.6;
-        [colors[i] setStroke];
-        [path stroke];
-    }
+    NSRectFill(NSMakeRect(18, 396, 313, 1));
 }
 @end
 
@@ -135,7 +100,6 @@ static NSButton *control(NSView *parent, NSRect frame, NSString *title, id targe
 @property (nonatomic, strong) NSStatusItem *statusItem;
 @property (nonatomic, strong) NSMenu *menu;
 @property (nonatomic, strong) NSTimer *timer;
-@property (nonatomic, strong) dispatch_queue_t sampleQueue;
 @property (nonatomic, copy) NSArray<dispatch_source_t> *signalSources;
 
 @property (nonatomic, strong) NSPopover *popover;
@@ -146,25 +110,15 @@ static NSButton *control(NSView *parent, NSRect frame, NSString *title, id targe
 @property (nonatomic, strong) NSTextField *timeTitle;
 @property (nonatomic, strong) NSTextField *modeTitle;
 @property (nonatomic, strong) NSTextField *endTitle;
-@property (nonatomic, strong) NSTextField *machine;
-@property (nonatomic, strong) NSTextField *source;
-@property (nonatomic, strong) NSTextField *thermal;
-@property (nonatomic, copy) NSString *sensorStatus;
 @property (nonatomic, copy) NSArray<NSButton *> *presets;
-@property (nonatomic, copy) NSArray<NSTextField *> *values;
 @property (nonatomic) int64_t lastDuration;
 @property (nonatomic, strong) NSMenuItem *showCountdownItem;
-@property (nonatomic, strong) NSMenuItem *showMetricsItem;
 
 @property (nonatomic, assign) AwakeState awakeState;
-@property (nonatomic, assign) AwakeMetricsSummary metrics;
 @property (nonatomic, assign) IOPMAssertionID assertionID;
 @property (nonatomic, assign) IOPMAssertionID pendingRelease;
 @property (nonatomic, assign) BOOL showCountdownInBar;
-@property (nonatomic, assign) BOOL showMetricsInBar;
 @property (nonatomic, assign) BOOL menuOpen;
-@property (nonatomic, assign) BOOL sampleInFlight;
-@property (nonatomic, assign) int64_t lastSampleMs;
 @property (nonatomic, copy) NSString *assertionError;
 
 @property (nonatomic, assign) BOOL buttonInitialized;
@@ -180,9 +134,7 @@ static NSButton *control(NSView *parent, NSRect frame, NSString *title, id targe
     if (self) {
         _lastDuration = 3600;
         _assertionID = kIOPMNullAssertionID;
-        _sampleQueue = dispatch_queue_create("io.github.mun1r.ember.sample", DISPATCH_QUEUE_SERIAL);
         awake_init(&_awakeState, AWAKE_MODE_SYSTEM);
-        awake_format_metrics(NULL, &_metrics);
     }
     return self;
 }
@@ -191,21 +143,18 @@ static NSButton *control(NSView *parent, NSRect frame, NSString *title, id targe
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     [defaults registerDefaults:@{
         kPrefAwakeMode: @(AWAKE_MODE_SYSTEM),
-        kPrefShowCountdown: @YES,
-        kPrefShowMetrics: @NO
+        kPrefShowCountdown: @YES
     }];
     AwakeMode mode = ([defaults integerForKey:kPrefAwakeMode] == AWAKE_MODE_DISPLAY)
         ? AWAKE_MODE_DISPLAY : AWAKE_MODE_SYSTEM;
     awake_init(&_awakeState, mode);
     _showCountdownInBar = [defaults boolForKey:kPrefShowCountdown];
-    _showMetricsInBar = [defaults boolForKey:kPrefShowMetrics];
 }
 
 - (void)savePreferences {
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     [defaults setInteger:(NSInteger)_awakeState.mode forKey:kPrefAwakeMode];
     [defaults setBool:_showCountdownInBar forKey:kPrefShowCountdown];
-    [defaults setBool:_showMetricsInBar forKey:kPrefShowMetrics];
 }
 
 - (IOReturn)releasePowerID:(IOPMAssertionID)identifier {
@@ -285,34 +234,6 @@ static NSButton *control(NSView *parent, NSRect frame, NSString *title, id targe
     [self updateUI];
 }
 
-/* Keep all IOKit/SMC sampling off the main thread so menu clicks never block. */
-- (void)sampleMetricsAsync:(BOOL)primeOnly {
-    if (_sampleInFlight) return;
-    _sampleInFlight = YES;
-    __weak typeof(self) weakSelf = self;
-    dispatch_async(self.sampleQueue, ^{
-        Snapshot snap = sample_live(SAMPLE_THERMAL | SAMPLE_NET);
-        AwakeMetricsSummary summary;
-        awake_format_metrics(&snap, &summary);
-        dispatch_async(dispatch_get_main_queue(), ^{
-            __strong typeof(weakSelf) strongSelf = weakSelf;
-            if (!strongSelf) return;
-            strongSelf.sampleInFlight = NO;
-            if (primeOnly) return;
-            strongSelf->_metrics = summary;
-            [strongSelf recordMetrics:&snap];
-            int64_t nowMs = monotonic_ms();
-            strongSelf.lastSampleMs = nowMs;
-            if (strongSelf.menuOpen) {
-                [strongSelf updateMenuItemsAtMs:nowMs];
-            }
-            if (strongSelf.showMetricsInBar) {
-                [strongSelf updateStatusButtonAtMs:nowMs];
-            }
-        });
-    });
-}
-
 - (NSMenuItem *)makeItem:(NSString *)title
                   action:(SEL)action
                      key:(NSString *)key
@@ -324,18 +245,16 @@ static NSButton *control(NSView *parent, NSRect frame, NSString *title, id targe
 }
 
 - (void)buildPopover {
-    self.menu = [[NSMenu alloc] initWithTitle:@"Menu Bar"];
+    self.menu = [[NSMenu alloc] initWithTitle:@"Settings"];
     self.menu.autoenablesItems = NO;
     self.showCountdownItem = [self makeItem:@"Show Countdown" action:@selector(toggleShowCountdown:) key:@"" tag:0];
-    self.showMetricsItem = [self makeItem:@"Show Metrics" action:@selector(toggleShowMetrics:) key:@"" tag:0];
     [self.menu addItem:self.showCountdownItem];
-    [self.menu addItem:self.showMetricsItem];
 
     self.popover = [NSPopover new];
     self.popover.behavior = NSPopoverBehaviorTransient;
     self.popover.delegate = self;
     NSViewController *vc = [NSViewController new];
-    EmberSurface *v = [[EmberSurface alloc] initWithFrame:NSMakeRect(0, 0, 349, 578)];
+    EmberSurface *v = [[EmberSurface alloc] initWithFrame:NSMakeRect(0, 0, 349, 440)];
     self.surface = v;
     vc.view = v;
     self.popover.contentViewController = vc;
@@ -374,20 +293,9 @@ static NSButton *control(NSView *parent, NSRect frame, NSString *title, id targe
     self.scope.frame = NSMakeRect(16, 265, 317, 34);
     [v addSubview:self.scope];
 
-    self.machine = caption(v, NSMakeRect(18, 326, 180, 18), @"Mac", 13, YES);
-    self.source = caption(v, NSMakeRect(196, 326, 135, 18), @"--", 11, NO);
-    self.source.alignment = NSTextAlignmentRight;
-    NSMutableArray *values = [NSMutableArray array];
-    for (NSUInteger i = 0; i < 3; i++) {
-        CGFloat x = 18 + 106*i;
-        caption(v, NSMakeRect(x, 352, 102, 16), @[@"CPU", @"RAM", @"Download"][i], 12, NO);
-        [values addObject:caption(v, NSMakeRect(x, 371, 105, 21), @"--", 13, YES)];
-    }
-    self.values = values;
-    self.thermal = caption(v, NSMakeRect(18, 431, 313, 19), @"Thermal --", 12, NO);
     NSArray *titles = @[@"Open Nadi", @"Open m4-monitor"];
     for (NSUInteger i = 0; i < 2; i++) {
-        NSButton *b = control(v, NSMakeRect(18, 460 + 36*i, 268, 33), titles[i], self,
+        NSButton *b = control(v, NSMakeRect(18, 320 + 36*i, 268, 33), titles[i], self,
                               i ? @selector(openMonitor:) : @selector(openNadi:));
         b.alignment = NSTextAlignmentLeft;
         b.image = [NSImage imageWithSystemSymbolName:i ? @"terminal" : @"waveform.path.ecg"
@@ -395,11 +303,11 @@ static NSButton *control(NSView *parent, NSRect frame, NSString *title, id targe
         b.imagePosition = NSImageLeading;
         b.keyEquivalent = i ? @"t" : @"n";
         b.keyEquivalentModifierMask = NSEventModifierFlagCommand;
-        caption(v, NSMakeRect(296, 469 + 36*i, 35, 18), i ? @"⌘T" : @"⌘N", 12, NO);
+        caption(v, NSMakeRect(296, 329 + 36*i, 35, 18), i ? @"⌘T" : @"⌘N", 12, NO);
     }
-    control(v, NSMakeRect(12, 535, 90, 30), @"Menu Bar ▾", self, @selector(barOptions:));
-    caption(v, NSMakeRect(151, 542, 74, 18), @"v" M4_MONITOR_VERSION, 11, NO);
-    NSButton *quit = control(v, NSMakeRect(242, 535, 94, 30), @"Quit Ember", self, @selector(quitApp:));
+    control(v, NSMakeRect(12, 402, 90, 30), @"Settings ▾", self, @selector(barOptions:));
+    caption(v, NSMakeRect(151, 409, 74, 18), @"v" M4_MONITOR_VERSION, 11, NO);
+    NSButton *quit = control(v, NSMakeRect(242, 402, 94, 30), @"Quit Ember", self, @selector(quitApp:));
     quit.keyEquivalent = @"q";
     quit.keyEquivalentModifierMask = NSEventModifierFlagCommand;
 }
@@ -411,24 +319,6 @@ static NSButton *control(NSView *parent, NSRect frame, NSString *title, id targe
 - (void)switchAwake:(NSSwitch *)sender {
     if (_awakeState.active) [self turnOff:sender];
     else [self activateWithMode:_awakeState.mode durationSeconds:self.lastDuration];
-}
-
-- (void)recordMetrics:(const Snapshot *)snap {
-    [self.surface record:snap];
-    char buf[48];
-    self.values[0].stringValue = @(format_percent_x10(snap->cpu_x10, buf, sizeof(buf)));
-    self.values[1].stringValue = @(format_bytes(snap->mem_used, buf, sizeof(buf)));
-    self.values[2].stringValue = @(format_rate(snap->net_down, buf, sizeof(buf)));
-    NSString *fan = snap->fan.rpm < 0 ? @"-- RPM" :
-        [NSString stringWithFormat:@"%lld RPM", (long long)snap->fan.rpm];
-    self.sensorStatus = [NSString stringWithFormat:@"● %s     %@     LPM %s",
-        format_thermal_state(snap->thermal_state), fan, format_low_power_mode(snap->low_power_mode)];
-    self.values[1].toolTip = [NSString stringWithUTF8String:_metrics.line1];
-    self.machine.stringValue = snap->chip[0] ? [NSString stringWithUTF8String:snap->chip] : [NSString stringWithUTF8String:snap->model];
-    self.machine.toolTip = [NSString stringWithUTF8String:snap->model];
-    self.source.stringValue = snap->adapter_rating > 0
-        ? [NSString stringWithFormat:@"%s · Rated %lld W", snap->power_source, (long long)snap->adapter_rating]
-        : [NSString stringWithUTF8String:snap->power_source];
 }
 
 /* Apple HIG active indicator: template SF Symbol + appearsDisabled (dimmed when Off, solid when On). */
@@ -451,8 +341,7 @@ static NSButton *control(NSView *parent, NSRect frame, NSString *title, id targe
     char barBuf[128];
     awake_format_menubar_title(&_awakeState, nowMs,
                                _showCountdownInBar ? true : false,
-                               _showMetricsInBar ? true : false,
-                               &_metrics, barBuf, sizeof(barBuf));
+                               barBuf, sizeof(barBuf));
     BOOL hasSymbol = NO;
     if (@available(macOS 11.0, *)) hasSymbol = YES;
     NSString *barTitle = @"";
@@ -534,10 +423,9 @@ static NSButton *control(NSView *parent, NSRect frame, NSString *title, id targe
         [button setAccessibilityValue:@(chosen)];
     }
     self.showCountdownItem.state = _showCountdownInBar ? NSControlStateValueOn : NSControlStateValueOff;
-    self.showMetricsItem.state = _showMetricsInBar ? NSControlStateValueOn : NSControlStateValueOff;
-    self.thermal.textColor = self.assertionError ? NSColor.systemRedColor : NSColor.secondaryLabelColor;
-    self.thermal.stringValue = self.assertionError ?: self.sensorStatus ?: [NSString stringWithUTF8String:_metrics.line2];
-    self.thermal.toolTip = self.thermal.stringValue;
+    self.endTitle.textColor = self.assertionError ? NSColor.systemRedColor : NSColor.secondaryLabelColor;
+    if (self.assertionError) self.endTitle.stringValue = self.assertionError;
+    self.endTitle.toolTip = self.endTitle.stringValue;
 }
 
 - (void)updateUI {
@@ -548,7 +436,7 @@ static NSButton *control(NSView *parent, NSRect frame, NSString *title, id targe
 
 /* Keep the timer off while idle so the app causes zero wakeups when nothing updates. */
 - (void)syncTimer {
-    BOOL needed = (_awakeState.active && _awakeState.expires_ms > 0) || _menuOpen || _showMetricsInBar;
+    BOOL needed = (_awakeState.active && _awakeState.expires_ms > 0);
     if (!needed) {
         [self.timer invalidate];
         self.timer = nil;
@@ -574,10 +462,6 @@ static NSButton *control(NSView *parent, NSRect frame, NSString *title, id targe
                 awake_start(&strongSelf->_awakeState, next.mode, 0, nowMs);
             }
             [strongSelf syncTimer];
-        }
-        if ((strongSelf.menuOpen || strongSelf.showMetricsInBar) &&
-            (strongSelf.lastSampleMs == 0 || nowMs - strongSelf.lastSampleMs >= 2000)) {
-            [strongSelf sampleMetricsAsync:NO];
         }
         [strongSelf updateStatusButtonAtMs:nowMs];
         if (strongSelf.menuOpen || expired) [strongSelf updateMenuItemsAtMs:nowMs];
@@ -657,15 +541,6 @@ static NSButton *control(NSView *parent, NSRect frame, NSString *title, id targe
     [self updateUI];
 }
 
-- (void)toggleShowMetrics:(id)sender {
-    (void)sender;
-    _showMetricsInBar = !_showMetricsInBar;
-    [self savePreferences];
-    if (_showMetricsInBar) [self sampleMetricsAsync:NO];
-    [self syncTimer];
-    [self updateUI];
-}
-
 - (void)showLaunchError:(NSString *)message {
     dispatch_async(dispatch_get_main_queue(), ^{
         activate_app_for_dialog();
@@ -732,7 +607,6 @@ static NSButton *control(NSView *parent, NSRect frame, NSString *title, id targe
     NSStatusBarButton *button = self.statusItem.button;
     [self.popover showRelativeToRect:button.bounds ofView:button preferredEdge:NSMinYEdge];
     [self.popover.contentViewController.view.window makeKeyWindow];
-    [self sampleMetricsAsync:NO];
     [self syncTimer];
 }
 
@@ -769,7 +643,6 @@ static NSButton *control(NSView *parent, NSRect frame, NSString *title, id targe
     ];
 
     [self updateUI];
-    [self sampleMetricsAsync:YES];
     [self syncTimer];
 }
 
