@@ -204,8 +204,8 @@ static void test_render_frame_smoke(void) {
     assert(contains(sb.data, "GPU"));
     assert(contains(sb.data, "SYSTEM"));
     assert(contains(sb.data, "Thermal "));
-    assert(contains(sb.data, "compact"));
-    assert(contains(sb.data, "refresh 2s"));
+    assert(contains(sb.data, "Compact"));
+    assert(contains(sb.data, " 2s"));
     assert(count_lines(sb.data) <= 30);
 
     s.diag = true;
@@ -231,7 +231,7 @@ static void test_render_frame_smoke(void) {
     assert(contains(sb.data, "written"));
     assert(!contains(sb.data, "wear "));
     assert(!contains(sb.data, "°C"));
-    assert(contains(sb.data, "full"));
+    assert(contains(sb.data, "Full"));
 
     s.snap.smart_status_ok = 0;
     s.ascii = true;
@@ -283,7 +283,7 @@ static void test_layout_fit_and_toggle(void) {
     assert(s.force_full == false && s.compact == false);
     sb_init(&sb, fbuf, sizeof(fbuf));
     render_frame(&s, 120, 31, &sb);
-    assert(contains(sb.data, "compact"));
+    assert(contains(sb.data, "Compact"));
 
     s.paused = true;
     s.snap.uptime = 12 * 86400 + 10 * 3600 + 30 * 60;
@@ -298,7 +298,7 @@ static void test_layout_fit_and_toggle(void) {
     sb_init(&sb, fbuf, sizeof(fbuf));
     render_frame(&s, 64, 14, &sb);
     assert(max_line_cols(sb.data) <= 64);
-    assert(contains(sb.data, "refresh 2s"));
+    assert(contains(sb.data, " 2s"));
 
     s.compact = false;
     sb_init(&sb, fbuf, sizeof(fbuf));
@@ -447,7 +447,7 @@ static void test_high_load_no_dangling_and_fit(void) {
     sb_init(&sb, fbuf, sizeof(fbuf));
     render_frame(&s, 120, 36, &sb);
     strip_ansi(sb.data, plain, sizeof(plain));
-    assert(contains(plain, "refresh 8s"));
+    assert(contains(plain, "± 8s"));
     s.interval_s = 2;
 
     /* Narrow compact: no mid-word footer chop, no trailing space, atomic P:/E: */
@@ -461,7 +461,7 @@ static void test_high_load_no_dangling_and_fit(void) {
     render_frame(&s, 40, 12, &sb);
     strip_ansi(sb.data, plain, sizeof(plain));
     assert(!contains(plain, "inte"));
-    assert(contains(plain, "q · c · sp · +/-"));
+    assert(contains(plain, "P · C · ± 2s"));
     sb_init(&sb, fbuf, sizeof(fbuf));
     render_frame(&s, 30, 12, &sb);
     strip_ansi(sb.data, plain, sizeof(plain));
@@ -881,6 +881,10 @@ static void test_standards_compliance(void) {
 static void test_living_views(void) {
     TuiState state = { .interval_s = 2, .color = true };
     state.snap.core_count = 10;
+    state.snap.smart_wear_remaining = 97;
+    state.snap.fan = (FanReading){1000, 4900};
+    state.snap.mem_used = 8;
+    state.snap.total_memory = 16;
     state.snap.cpu_x10 = 999;
     tui_record_sample(&state, 0);
     for (int i = 1; i <= 60; i++) {
@@ -908,9 +912,27 @@ static void test_living_views(void) {
     render_frame(&state, 120, 36, &out);
     assert(out.len < 16383);
     strip_ansi(raw, plain, sizeof(plain));
+    assert(contains(plain, "Life 97%") && !contains(plain, "Wear 97%"));
+    assert(contains(plain, "━━━") && !contains(plain, "█"));
+    assert(contains(plain, "P Pause") && contains(plain, "S Snapshot") && contains(plain, "Q Quit"));
     assert(contains(plain, "Avg 25.0%") && contains(plain, "Peak 50.0%"));
     assert(contains(plain, "FAN") && contains(plain, "SMART") && contains(plain, "NETWORK"));
     assert(contains(plain, "\xe2\xa0") || contains(plain, "\xe2\xa1"));
+    // The trace must not connect the two readings across the missing CPU interval.
+    assert(contains(plain, "⡀                    "));
+    for (int cores = 10; cores <= 20 && cores <= MAX_CORES; cores += 5) {
+        state.snap.core_count = (size_t)cores;
+        for (int i = 0; i < cores; i++) {
+            state.snap.core_slots[i] = i;
+            state.snap.core_pcts[i] = 1000;
+        }
+        for (int h = 30; h <= 40; h++) {
+            sb_init(&out, raw, sizeof(raw));
+            render_frame(&state, 100, h, &out);
+            assert(out.len < 16383 && max_line_cols(raw) <= 100 && count_lines(raw) <= h);
+            assert(contains(raw, "Swap ") && !contains(raw, "clipped"));
+        }
+    }
     assert(handle_key_byte(&state, 'u') == KEY_REDRAW && state.ascii);
     for (int key = '1'; key <= '8'; key++) {
         assert(handle_key_byte(&state, key) == KEY_REDRAW);
