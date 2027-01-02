@@ -2,9 +2,9 @@
 
 Use Ember for Keep Awake. Nadi only monitors system activity.
 
-One ZeroKit window shows the live bloom, selected history, core activity and four summaries. Click the bloom to cycle metrics. Hover over the graph for timestamps and values. Select any summary heading, GPU or Inventaris to inspect the details in place. Scroll inside a long panel and press Escape to dismiss it.
+One ZeroKit window shows the live bloom, selected history, a contextual detail strip and four summaries. Click the bloom to cycle metrics. Hover over the graph for timestamps and values. Select a metric to see CPU cores, GPU channels, memory categories, network links or cooling details. Click anywhere in a summary, the GPU strip or Inventory to inspect details in place. Nadi follows the first supported macOS language (English or Indonesian), falling back to English. Scroll inside a long panel and press Escape to dismiss it.
 
-Average and Peak use the valid readings among the latest 60 samples. Gaps stay visible. RAM uses GiB. The selected network graph uses decimal MB/s for both lines, with separate download and upload session totals in the summary. The bloom stops animating when paused, hidden, covered by a detail panel or when Reduce Motion is enabled.
+Rata-rata (average) and Puncak (peak) use the valid readings among the latest 60 samples. The time axis uses actual sample times. Missing values and intervals over four seconds break the line. Network statistics show downloads and uploads separately. RAM uses GiB. CPU and GPU plots adapt to the window peak and show their scale. Hover a memory segment for its category and size. The network graph uses a shared scale with decimal B/s, kB/s or MB/s labels, with separate download and upload session totals in the summary. The bloom stops animating when paused, hidden, covered by a detail panel or when Reduce Motion is enabled.
 
 
 Standalone macOS full-window system monitor dashboard built with [ZeroKit](https://github.com/OskarGroth/ZeroKit) (Swift 6 + Metal, macOS 14+).
@@ -33,7 +33,7 @@ The charts show the last 60 available readings, equally spaced by sample, with t
 
 ## Shortcuts
 
-- 1–5 select CPU, GPU, memory, download or fan
+- 1–5 select CPU, GPU, memory, network or fan
 - I opens system inventory
 - T switches between light and dark
 - ? shows shortcuts

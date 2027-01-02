@@ -20,3 +20,12 @@ This repository includes three standalone apps backed by the same native sensor 
 - **Nadi** — macOS full-window Metal dashboard built with ZeroKit in [`dashboard/`](dashboard/README.md) (open `~/Applications/Nadi.app` in Finder), reading live JSON from one persistent `m4-monitor --json-stream --on-demand` process.
 
 [Usage and sensor notes](docs/guide.md) · [Dashboard](dashboard/README.md) · [MIT license](LICENSE) · [Notices](NOTICE)
+
+
+### Ember controls
+
+Ember starts inactive. The switch uses the duration shown under the mode selector. Selecting a preset starts it immediately. Switching between system and display modes preserves the deadline.
+
+Use Custom for up to seven days. Enter `1:30`, `90`, `1h 30m` or `1 jam 30 menit`. Return starts the session and Escape cancels editing. The popover follows the first supported macOS language (English or Indonesian).
+
+Settings includes the menu bar countdown, optional duration memory across launches (including unlimited), launch at login on macOS 13+ and About Ember. Login registration may require approval in System Settings. With the popover open, ⌘N opens Nadi and ⌘T opens the bundled m4-monitor in Terminal.

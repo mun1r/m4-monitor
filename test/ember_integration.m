@@ -16,6 +16,16 @@
 
 int main(void) {
     @autoreleasepool {
+        assert(parseInput(@"1 jam 30 menit") == 5400);
+        assert(parseInput(@"1,5 jam") == parseInput(@"1:30"));
+        assert(parseInput(@"7 hari") == AWAKE_MAX_DURATION_S);
+        assert(parseInput(@"7 hari 1 detik") < 0);
+        assert(parseInput(@"0") < 0);
+        assert(restoredDuration(NO, @0) == 3600);
+        assert(restoredDuration(YES, nil) == 3600);
+        assert(restoredDuration(YES, @0) == 0);
+        assert(restoredDuration(YES, @5400) == 5400);
+        assert(restoredDuration(YES, @(AWAKE_MAX_DURATION_S + 1)) == 3600);
         TestDelegate *app = [TestDelegate new];
         AwakeState state;
         awake_init(&state, AWAKE_MODE_SYSTEM);

@@ -335,7 +335,7 @@ const char *spark_block(const char *history, size_t hist_len, int64_t width, boo
 
 /* ---- Styled line builder with exact column width tracking & optional clamping ---- */
 #define LINE_BUF_CAP 640
-#define LINE_POOL_CAP 64
+#define LINE_POOL_CAP 96
 #define PANEL_MAX_ROWS 16
 #define COL_MAX_ROWS 64
 
@@ -460,8 +460,22 @@ static void append_detail(Line *line, const TuiState *s, const char *label, cons
 
 static void line_bar(Line *l, const TuiState *s, int64_t permille, uint32_t hex, int64_t bar_w) {
     char buf[256];
-    if (permille >= 0) line_acc(l, s, hex, false, bar_filled(permille, bar_w, s->ascii, buf, sizeof(buf)));
-    line_trk(l, s, bar_track(permille, bar_w, s->ascii, buf, sizeof(buf)));
+    if (bar_w < 1) return;
+    if (s->ascii || permille < 0) {
+        if (permille >= 0) line_acc(l, s, hex, false, bar_filled(permille, bar_w, true, buf, sizeof(buf)));
+        line_trk(l, s, bar_track(permille, bar_w, s->ascii, buf, sizeof(buf)));
+        return;
+    }
+    int64_t filled = bar_units(permille, bar_w, true);
+    StrBuf bar;
+    sb_init(&bar, buf, sizeof(buf));
+    if (filled) {
+        sb_repeat_s(&bar, "━", (size_t)filled);
+        line_acc(l, s, hex, false, buf);
+    }
+    sb_init(&bar, buf, sizeof(buf));
+    sb_repeat_s(&bar, "─", (size_t)(bar_w - filled));
+    line_trk(l, s, buf);
 }
 
 static Line g_line_pool[LINE_POOL_CAP];
@@ -570,6 +584,10 @@ static const char *format_capacity_val(int64_t used, int64_t total, int64_t pm, 
     return buf;
 }
 
+static bool living_layout(const TuiState *s) {
+    return s->view_w >= 100 && s->view_h >= 30;
+}
+
 static void panel_add_pair(Panel *p, const TuiState *s, int64_t width,
                            const char *k1, const char *v1, uint32_t ink1,
                            const char *k2, const char *v2, uint32_t ink2) {
@@ -579,7 +597,7 @@ static void panel_add_pair(Panel *p, const TuiState *s, int64_t width,
     if (!k2 || !v2) return;
     int64_t right_w = utf8_cols(k2) + utf8_cols(v2);
     int64_t mid = width / 2 + 1;
-    if (s->view_w >= 100 && s->view_h >= 32) mid = width - right_w;
+    if (living_layout(s)) mid = width - right_w;
     if (mid < l->cols + 2) mid = l->cols + 2;
     if (mid + right_w <= width) {
         line_append_spaces(l, mid - l->cols);
@@ -680,10 +698,31 @@ static void chart(Panel *p, const TuiState *s, int channel, int64_t width, int r
     if (!s->samples || width < 8) return;
     char stats[96];
     int64_t peak = statistics(s, channel, stats, sizeof(stats));
-    int64_t ceiling = channel < 2 ? 1000 : peak > 0 ? peak : 1;
+    int64_t ceiling = peak > 0 ? peak : 1;
+    if (channel < 2 && peak >= 0) {
+        ceiling = peak <= 100 ? 100 : peak <= 250 ? 250 : peak <= 500 ? 500 : 1000;
+    }
     int dots = s->ascii ? 1 : 4;
     int cols = width > 66 ? 66 : (int)width;
     int pixels = cols * (s->ascii ? 1 : 2);
+    // Connect actual readings, breaking the stroke across missing samples.
+    int y[132];
+    for (int x = 0; x < pixels; x++) y[x] = -1;
+    int last_x = -1, last_y = -1;
+    for (int i = 0; rows && i < (int)s->samples; i++) {
+        int x = s->samples == 1 ? pixels - 1 : i * (pixels - 1) / ((int)s->samples - 1);
+        int64_t value = s->values[i][channel];
+        if (value < 0) { last_x = -1; continue; }
+        int point = (int)((permille_of(value, ceiling) * (rows*dots - 1) + 500) / 1000);
+        if (last_x >= 0) {
+            int dx = x - last_x;
+            for (int k = 1; k < dx; k++)
+                y[last_x+k] = (last_y * (dx-k) + point * k + dx/2) / dx;
+        }
+        y[x] = point;
+        last_x = x;
+        last_y = point;
+    }
     static const unsigned masks[2][4] = {{64,4,2,1}, {128,32,16,8}};
     for (int row = rows - 1; row >= 0; row--) {
         Line *line = panel_add_line(p, width);
@@ -694,14 +733,16 @@ static void chart(Panel *p, const TuiState *s, int channel, int64_t width, int r
             unsigned pattern = 0;
             for (int half = 0; half < (s->ascii ? 1 : 2); half++) {
                 int px = s->ascii ? x : 2*x + half;
-                int slot = (px * 59 + (pixels-1)/2) / (pixels-1) - (60-(int)s->samples);
-                if (slot < 0) continue;
-                int64_t v = s->values[slot][channel];
-                if (v < 0) continue;
-                int mark = (int)(permille_of(v, ceiling) * (rows*dots-1) / 1000);
-                if (s->ascii) pattern = mark == row ? '*' : mark > row ? '.' : ' ';
-                else for (int y = 0; y < 4; y++)
-                    if (mark >= row*4+y) pattern |= masks[half][y];
+                if (y[px] < 0) continue;
+                if (s->ascii) {
+                    if (y[px] == row) pattern = '*';
+                    continue;
+                }
+                int prev = px && y[px-1] >= 0 ? y[px-1] : y[px];
+                int lo = prev < y[px] ? prev + 1 : y[px];
+                int hi = prev > y[px] ? prev - 1 : y[px];
+                for (int bit = 0; bit < 4; bit++)
+                    if (row*4 + bit >= lo && row*4 + bit <= hi) pattern |= masks[half][bit];
             }
             if (s->ascii || !pattern) raw[n++] = pattern ? (char)pattern : ' ';
             else {
@@ -712,11 +753,43 @@ static void chart(Panel *p, const TuiState *s, int channel, int64_t width, int r
         }
         while (n && raw[n-1] == ' ') n--;
         raw[n] = '\0';
-        line_acc(line, s, p->title_hex, false, raw);
+        if (peak < 0) {
+            if (row == (rows - 1) / 2) {
+                const char *msg = s->samples == 1 ? "Waiting for data" : "No readings";
+                int64_t inset = (cols - utf8_cols(msg)) / 2;
+                if (inset > 0) line_append_spaces(line, inset);
+                line_dim(line, s, msg);
+            }
+        } else line_acc(line, s, p->title_hex, false, raw);
     }
     Line *line = panel_add_line(p, width);
     if (line) {
-        line_val(line, s, stats);
+        char *second = strstr(stats, "   Peak ");
+        if (second && width >= 42) {
+            *second = 0;
+            line_val(line, s, stats);
+            int64_t gap = width / 3 - line->cols;
+            line_append_spaces(line, gap > 1 ? gap : 2);
+            line_val(line, s, second + 3);
+        } else line_val(line, s, stats);
+        if (rows && channel == 3 && peak > 0) {
+            // Peak also defines the upper bound of the download graph.
+            const char *range = s->ascii ? "0 to peak" : "0 → peak";
+            int64_t gap = 2 * width / 3 - line->cols;
+            if (gap > 0 && line_can_fit(line, gap + utf8_cols(range) + 7)) {
+                line_append_spaces(line, gap);
+                line_dim(line, s, range);
+            }
+        }
+        if (rows && channel < 2 && peak >= 0) {
+            char scale[32];
+            snprintf(scale, sizeof(scale), "0-%" PRId64 "%%", ceiling / 10);
+            int64_t gap = 2 * width / 3 - line->cols;
+            if (gap > 0 && line_can_fit(line, gap + utf8_cols(scale) + 7)) {
+                line_append_spaces(line, gap);
+                line_dim(line, s, scale);
+            }
+        }
         char span[32];
         format_window_label((s->times[s->samples-1] - s->times[0] + 500)/1000, span, sizeof(span));
         int64_t pad = width - line->cols - utf8_cols(span);
@@ -1088,10 +1161,18 @@ static void living_panels(const TuiState *s, int64_t w) {
     char a[48], b[48], c[48], d[48];
     Panel *p = g_panels;
     panel_init(p, "CPU", format_percent_x10(v->cpu_x10,a,sizeof(a)), MINT);
-    chart(p,s,0,w,4);
+    // Reserve header, footer, two rules and the variable number of core rows.
+    int body = (int)(s->view_h > 40 ? 40 : s->view_h) - 4 - s->diag;
+    int core_rows = v->core_count > 20 ? 9 : 2 * ((int)v->core_count + 4) / 5;
+    int extra = body - 18 - core_rows;
+    int gpu_rows = extra > 0 ? (extra + 1) / 2 : 0;
+    if (gpu_rows > 5) gpu_rows = 5;
+    int cpu_rows = 4 + extra - gpu_rows;
+    if (cpu_rows > 14 - core_rows) cpu_rows = 14 - core_rows;
+    chart(p, s, 0, w, cpu_rows);
     panel_add_pair(p,s,w,"E ",format_percent_x10(v->cpu_e_x10,a,sizeof(a)),MINT,
                          "P ",format_percent_x10(v->cpu_p_x10,b,sizeof(b)),SKY);
-    int64_t cell = w / 5;
+    int64_t gutter = w >= 50 ? 3 : 2;
     for (size_t i = 0; i < v->core_count && i < 20; i += 5) {
         Line *tags = panel_add_line(p,w), *bars = panel_add_line(p,w);
         if (!tags || !bars) break;
@@ -1099,13 +1180,13 @@ static void living_panels(const TuiState *s, int64_t w) {
             uint32_t ink = v->core_kinds[j] == PROBE_CORE_E ? MINT : SKY;
             snprintf(a,sizeof(a),"%s%" PRId64,core_kind_tag(v->core_kinds[j]), v->core_slots[j]);
             line_acc(tags,s,ink,true,a);
-            int64_t end = (int64_t)(j-i+1)*cell;
-            line_append_spaces(tags,end-tags->cols-5);
+            int64_t end = (int64_t)(j-i+1) * (w + gutter) / 5 - gutter;
+            line_append_spaces(tags, end - tags->cols - 4);
             line_val(tags,s,core_pct_short(v->core_pcts[j],b,sizeof(b)));
-            line_bar(bars,s,v->core_pcts[j],ink,cell-1);
+            line_bar(bars, s, v->core_pcts[j], ink, end - bars->cols);
             if (j+1 < i+5 && j+1 < v->core_count) {
-                line_append_spaces(tags,1);
-                line_append_spaces(bars,1);
+                line_append_spaces(tags, gutter);
+                line_append_spaces(bars, gutter);
             }
         }
     }
@@ -1115,10 +1196,10 @@ static void living_panels(const TuiState *s, int64_t w) {
     }
     p++;
     panel_init(p,"GPU",format_percent_x10(v->gpu.total,a,sizeof(a)),LILAC);
-    full_bar(p,s,w,v->gpu.total);
+    if (!gpu_rows || !s->samples) full_bar(p,s,w,v->gpu.total);
     panel_add_pair(p,s,w,"Renderer ",format_percent_x10(v->gpu.renderer,a,sizeof(a)),INK_TEXT,
                          "Tiler ",format_percent_x10(v->gpu.tiler,b,sizeof(b)),INK_TEXT);
-    chart(p,s,1,w,0);
+    chart(p, s, 1, w, gpu_rows ? gpu_rows + 1 : 0);
     p++;
     panel_init(p,"MEMORY","",v->memory_pressure > 1 ? memory_ink(v->memory_pressure) : AMBER);
     snprintf(p->note,sizeof(p->note),"%.28s / %.28s",format_bytes(v->mem_used,a,sizeof(a)),format_bytes(v->total_memory,b,sizeof(b)));
@@ -1136,19 +1217,30 @@ static void living_panels(const TuiState *s, int64_t w) {
     p++;
     panel_init(p,"FAN",measurement(5,v->fan.rpm,a,sizeof(a)),CORAL);
     full_bar(p,s,w,permille_of(v->fan.rpm,v->fan.max));
+    int network_rows = body - 18;
+    if (body >= 26 && v->fan.max > 0) {
+        panel_add_pair(p,s,w,"Max ",measurement(5,v->fan.max,a,sizeof(a)),INK_TEXT,
+                       "Speed ",format_percent_x10(permille_of(v->fan.rpm,v->fan.max),b,sizeof(b)),INK_TEXT);
+        network_rows--;
+    }
     p++;
     panel_init(p,"DISK","",SKY);
     snprintf(p->note,sizeof(p->note),"%.28s / %.28s",format_bytes(v->root_used,a,sizeof(a)),format_bytes(v->root_total,b,sizeof(b)));
     full_bar(p,s,w,permille_of(v->root_used,v->root_total));
     panel_add_pair(p,s,w,"R ",format_rate(v->disk_read,a,sizeof(a)),INK_TEXT,"W ",format_rate(v->disk_write,b,sizeof(b)),INK_TEXT);
+    if (body >= 25) {
+        panel_add_pair(p,s,w,"Session R ",format_bytes(v->disk_sess_read,a,sizeof(a)),INK_TEXT,
+                       "W ",format_bytes(v->disk_sess_write,b,sizeof(b)),INK_TEXT);
+        network_rows--;
+    }
     p++;
     panel_init(p,"SMART",format_smart_status(v->smart_status_ok),v->smart_status_ok == 0 ? INK_CRIT : MINT);
-    snprintf(c,sizeof(c),"%.20s  Wear %.18s",format_temp_x10(v->smart_temp_c_x10,s->ascii,a,sizeof(a)),
+    snprintf(c,sizeof(c),"%.20s  Life %.18s",format_temp_x10(v->smart_temp_c_x10,s->ascii,a,sizeof(a)),
         format_whole_percent(v->smart_wear_remaining,b,sizeof(b)));
     panel_add_pair(p,s,w,"",c,INK_TEXT,"Errors ",format_count(v->smart_media_errors,d,sizeof(d)),INK_TEXT);
     p++;
     panel_init(p,"NETWORK",format_rate(v->net_down,a,sizeof(a)),SKY);
-    chart(p,s,3,w,4);
+    chart(p, s, 3, w, network_rows > 11 ? 11 : network_rows);
     panel_add_pair(p,s,w,"Upload","",INK_TEXT,"",format_rate(v->net_up,a,sizeof(a)),INK_TEXT);
     panel_add_pair(p,s,w,s->ascii ? "Session v " : "Session ↓ ",format_bytes(v->net_sess_down,a,sizeof(a)),INK_TEXT,
                    s->ascii ? "^ " : "↑ ",format_bytes(v->net_sess_up,b,sizeof(b)),INK_TEXT);
@@ -1167,9 +1259,12 @@ static void add_panel(Column *col, Panel *panel, const TuiState *s, int64_t widt
     static const char *icons[] = {" ", " ", " ", " ", " ", " "};
     static const char *living_icons[] = {" ", " ", " ", " ", "󰈐 ", " ", " ", " "};
     if (s->nerd && !s->ascii) line_acc(h, s, panel->title_hex, false,
-        (s->view_w >= 100 && s->view_h >= 32 ? living_icons : icons)[panel - g_panels]);
+        (living_layout(s) ? living_icons : icons)[panel - g_panels]);
     line_acc(h, s, panel->title_hex, true, panel->title);
-    line_acc(h, s, panel->title_hex, false, s->ascii ? " >" : " ›");
+    if (living_layout(s)) {
+        static const char *const keys[] = {" [1]", " [2]", " [3]", " [6]", " [7]", " [5]", " [8]", " [4]"};
+        line_dim(h, s, keys[panel - g_panels]);
+    } else line_acc(h, s, panel->title_hex, false, s->ascii ? " >" : " ›");
     int64_t remaining = width - h->cols;
     bool note = panel->note[0] && utf8_cols(panel->note) + 2 <= remaining;
     if (note) remaining -= utf8_cols(panel->note) + 1;
@@ -1179,7 +1274,17 @@ static void add_panel(Column *col, Panel *panel, const TuiState *s, int64_t widt
         if (note_ink != INK_MUTED) line_acc(h, s, note_ink, true, panel->note);
         else line_dim(h, s, panel->note);
     }
-    if (gap && col->count && col->count < COL_MAX_ROWS) col->rows[col->count++] = NULL;
+    if (gap && col->count && col->count < COL_MAX_ROWS) {
+        Line *rule = living_layout(s) ? line_pool_alloc(width) : NULL;
+        if (rule) {
+            char buf[256];
+            StrBuf dash;
+            sb_init(&dash, buf, sizeof(buf));
+            sb_repeat_s(&dash, s->ascii ? "-" : "─", (size_t)width);
+            line_trk(rule, s, buf);
+        }
+        col->rows[col->count++] = rule;
+    }
     if (col->count < COL_MAX_ROWS) col->rows[col->count++] = h;
     for (size_t i = 0; i < panel->count && col->count < COL_MAX_ROWS; i++)
         col->rows[col->count++] = panel->rows[i];
@@ -1274,7 +1379,8 @@ static void build_header_line(Line *hdr, const TuiState *s, int64_t content_w, c
     line_acc(hdr, s, dot_hex, true, dstr);
     line_acc(hdr, s, INK_TEXT, true, "M4 Monitor");
     append_header_alerts(hdr, s);
-    if (!s->paused && content_w >= 90) line_acc(hdr, s, MINT, true, "  LIVE");
+    if (!s->paused && content_w >= 90)
+        line_acc(hdr, s, MINT, true, s->samples == 1 ? "  INIT" : "  LIVE");
     const char *prefixes[] = {"   ", sep, s->ascii ? " | macOS " : " · macOS "};
     const char *identity[] = {s->snap.chip, s->snap.model, s->snap.os};
     for (size_t i = 0; i < 3; i++) {
@@ -1296,39 +1402,29 @@ static void build_header_line(Line *hdr, const TuiState *s, int64_t content_w, c
 
 static void build_footer_line(Line *ftr, const TuiState *s, int64_t content_w, const char *mode_hint) {
     const char *sep = separator(s);
-    const char *phint = s->paused ? "resume" : "pause";
-    char fright[64], cdesc[32], pdesc[32];
-    if (s->paused) {
-        snprintf(fright, sizeof(fright), "paused");
-    } else {
-        snprintf(fright, sizeof(fright), "refresh %" PRId64 "s", s->interval_s);
-    }
-
     line_init(ftr, content_w);
-    bool compact_keys = content_w < 46;
-    int64_t sep_w = utf8_cols(sep);
-    snprintf(cdesc, sizeof(cdesc), " %s", mode_hint);
-    snprintf(pdesc, sizeof(pdesc), " %s", phint);
-    struct { const char *key; const char *desc; } items[] = {
-        { "q",                           compact_keys ? "" : " quit" },
-        { "c",                           compact_keys ? "" : cdesc },
-        { compact_keys ? "sp" : "space", compact_keys ? "" : pdesc },
-        { "+/-",                         compact_keys ? "" : " interval" },
-        { "?", " help" }, { "1-8", " details" }, { "s", " snapshot" },
+    char interval[32];
+    snprintf(interval, sizeof(interval), " %" PRId64 "s", s->interval_s);
+    bool small = content_w < 62;
+    const char *toggle = !strcmp(mode_hint, "full") ? " Full" :
+        strstr(mode_hint, "clipped") ? " Compact (clipped)" : " Compact";
+    struct { const char *key; const char *label; } items[] = {
+        {"P", s->paused ? " Resume" : " Pause"}, {"C", toggle},
+        {s->ascii ? "+/-" : "±", interval}, {"S", " Snapshot"}, {"?", " Help"}
     };
+    const char *quit = small ? "Q" : "Q Quit";
     for (size_t i = 0; i < sizeof(items)/sizeof(items[0]); i++) {
-        int64_t need = (i > 0 ? sep_w : 0) + utf8_cols(items[i].key) + utf8_cols(items[i].desc);
-        if ((compact_keys && i >= 4) || !line_can_fit(ftr, need + (i >= 4 ? utf8_cols(fright)+2 : 0))) break;
-        if (i > 0) line_dim(ftr, s, sep);
+        const char *label = small && i != 2 ? "" : items[i].label;
+        int64_t need = (i ? utf8_cols(sep) : 0) + utf8_cols(items[i].key) + utf8_cols(label);
+        if (!line_can_fit(ftr, need + utf8_cols(quit) + 1)) break;
+        if (i) line_dim(ftr, s, sep);
         line_acc(ftr, s, INK_KEY, true, items[i].key);
-        if (items[i].desc[0]) line_dim(ftr, s, items[i].desc);
+        line_dim(ftr, s, label);
     }
-
-    int64_t fgap = content_w - ftr->cols - utf8_cols(fright);
-    if (fgap > 1) {
-        line_append_spaces(ftr, fgap);
-        line_dim(ftr, s, fright);
-    }
+    int64_t space = content_w - ftr->cols - utf8_cols(quit);
+    if (space > 0) line_append_spaces(ftr, space);
+    line_acc(ftr, s, INK_KEY, true, "Q");
+    if (!small) line_dim(ftr, s, " Quit");
 }
 
 static void compact_capacity(Line *line, const TuiState *s, int64_t usage, uint32_t ink,
@@ -1336,7 +1432,7 @@ static void compact_capacity(Line *line, const TuiState *s, int64_t usage, uint3
     char a[32], b[32], value[80];
     bool need_space = false;
     if (bar_width > 0) { line_bar(line, s, usage, ink, bar_width); need_space = true; }
-    if (line->max_cols >= 96) {
+    if (line->max_cols >= 92) {
         pad_left(format_percent_x10(usage, a, sizeof(a)), 6, b, sizeof(b));
         line_pri(line, s, b);
         line_append_spaces(line, 1);
@@ -1380,12 +1476,13 @@ static void emit_diag_line(StrBuf *frame, const TuiState *s, int64_t side_pad,
 static void render_compact_frame(const TuiState *s, int64_t width, int64_t height, StrBuf *frame) {
     line_pool_reset();
     bool rules = width >= 56 && height >= 12 + (s->diag ? 1 : 0);
-    int64_t side_pad = width > 98 ? (width - 96) / 2 : (width > 40 ? 1 : 0);
+    int64_t side_pad = width > 102 ? (width - 100) / 2 : (width > 40 ? 1 : 0);
     int64_t content_w = width - side_pad * 2;
     if (content_w < 1) content_w = 1;
-    int64_t inner_w = content_w;
+    bool show_keys = content_w >= 76;
+    int64_t inner_w = content_w - (show_keys ? 4 : 0);
     int64_t bar_w = 4;
-    if (inner_w >= 96) bar_w = 16;
+    if (inner_w >= 92) bar_w = 16;
     else if (inner_w >= 68) bar_w = 10;
     else if (inner_w >= 54) bar_w = 8;
 
@@ -1590,8 +1687,17 @@ static void render_compact_frame(const TuiState *s, int64_t width, int64_t heigh
         emit_row(frame, side_pad, &rule, NULL, 0);
         budget -= 2;
     }
-    for (size_t r = 0; r < card->count && (int64_t)r < budget; r++)
-        emit_row(frame, side_pad, card->rows[r], NULL, 0);
+    for (size_t r = 0; r < card->count && (int64_t)r < budget; r++) {
+        if (show_keys && r < 8) {
+            static const uint32_t inks[] = {MINT, LILAC, AMBER, SKY, SKY, CORAL, CORAL, MINT};
+            char key[] = "[1]";
+            key[1] += (char)r;
+            Line prefix;
+            line_init(&prefix, 3);
+            line_acc(&prefix, s, inks[r], true, key);
+            emit_row(frame, side_pad, &prefix, card->rows[r], 4);
+        } else emit_row(frame, side_pad, card->rows[r], NULL, 0);
+    }
     if (rules) emit_row(frame, side_pad, &rule, NULL, 0);
 
     Line ftr;
@@ -1668,6 +1774,7 @@ static void render_detail(TuiState *s, int64_t width, int64_t height, StrBuf *fr
     int w = width > 156 ? 156 : width > 1 ? (int)width - 1 : 1;
     int limit = height > 66 ? 64 : height > 2 ? (int)height - 2 : 0;
     char *rows[512];
+    int lengths[512];
     int count = 0;
     char *next = raw;
     while (*next && count < 512) {
@@ -1681,10 +1788,12 @@ static void render_detail(TuiState *s, int64_t width, int64_t height, StrBuf *fr
         char *sep = strchr(start, ':');
         if (sep) for (char *p = start; p < sep; p++) if (*p == '_') *p = ' ';
         do {
-            rows[count++] = start;
+            rows[count] = start;
+            lengths[count++] = w;
             if ((int)strlen(start) <= w) break;
             int cut = w;
             while (cut && start[cut] != ' ') cut--;
+            if (cut) lengths[count-1] = cut;
             start += cut ? cut + 1 : w;
         } while (*start && count < 512);
     }
@@ -1696,6 +1805,7 @@ static void render_detail(TuiState *s, int64_t width, int64_t height, StrBuf *fr
             const char *label = ch == 3 ? (i ? "Up " : "Down ") : ch == 4 ? (i ? "Write " : "Read ") : "";
             strcpy(stats[i], label);
             statistics(s, ch + 3*i, stats[i] + strlen(label), 96);
+            lengths[count] = w;
             rows[count++] = stats[i];
         }
     }
@@ -1703,17 +1813,32 @@ static void render_detail(TuiState *s, int64_t width, int64_t height, StrBuf *fr
     sb_puts(frame, "\x1b[?2026h\x1b[H");
     Line l;
     line_init(&l, w);
-    line_acc(&l, s, MINT, true, views[s->panel]);
+    static const uint32_t accents[] = {MINT, MINT, LILAC, AMBER, SKY, SKY, CORAL, CORAL, MINT};
+    uint32_t accent = s->panel < SNAP_VIEW ? accents[s->panel] : MINT;
+    line_acc(&l, s, accent, true, views[s->panel]);
     if (s->paused) line_dim(&l, s, "  Paused");
+    if (count > limit && limit > 0) {
+        char pos[32];
+        snprintf(pos, sizeof(pos), "%d-%d / %d", s->offset + 1, s->offset + limit, count);
+        int64_t pad = w - l.cols - utf8_cols(pos);
+        if (pad > 1) {
+            line_append_spaces(&l, pad);
+            line_dim(&l, s, pos);
+        }
+    }
     if (height > 1) emit_row(frame, 0, &l, NULL, 0);
     for (int i = s->offset; i < count && i < s->offset + limit; i++) {
         line_init(&l, w);
         char part[157];
-        snprintf(part, sizeof(part), "%.*s", w, rows[i]);
+        snprintf(part, sizeof(part), "%.*s", lengths[i], rows[i]);
         char *sep = strchr(part, ':');
         if (sep && sep[1] == ' ') {
             *sep = 0;
+            if (part[0] >= 'a' && part[0] <= 'z') part[0] -= 'a' - 'A';
             line_dim(&l, s, part);
+            int64_t indent = 23 - l.cols;
+            if (indent > 0 && line_can_fit(&l, indent + utf8_cols(sep + 1)))
+                line_append_spaces(&l, indent);
             line_val(&l, s, sep + 1);
         } else line_val(&l, s, part);
         emit_row(frame, 0, &l, NULL, 0);
@@ -1788,7 +1913,7 @@ void render_frame(TuiState *s, int64_t width, int64_t height, StrBuf *frame) {
     emit_row(frame, side_pad, &hdr, NULL, 0);
     int64_t body_budget = height - 2 - (s->diag ? 1 : 0);
 
-    bool living = wide && height >= 32;
+    bool living = living_layout(s);
     if (living) living_panels(s,inner_w);
     else {
         build_cpu(&g_panels[0], s, detailed, tall, inner_w);
@@ -1815,9 +1940,17 @@ void render_frame(TuiState *s, int64_t width, int64_t height, StrBuf *frame) {
 
     size_t rows = left.count > right.count ? left.count : right.count;
     int64_t spare = body_budget - (int64_t)rows;
-    if (wide && spare >= 2) emit_row(frame, 0, NULL, NULL, 0);
+    if (wide && spare >= 2) {
+        Line top;
+        line_init(&top, content_w);
+        if (living) append_rule(&top, s, content_w);
+        emit_row(frame, side_pad, &top, NULL, 0);
+    }
     for (size_t r = 0; r < rows && (int64_t)r < body_budget; r++)
         emit_row(frame, side_pad, left.rows[r], right.rows[r], inner_w + gutter);
+    if (living && spare > 2) {
+        for (int64_t i = 2; i < spare && i < 10; i++) emit_row(frame, 0, NULL, NULL, 0);
+    }
     if (wide && spare >= 1) {
         Line rule;
         line_init(&rule, content_w);

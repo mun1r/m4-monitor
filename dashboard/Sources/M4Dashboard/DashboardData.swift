@@ -2,8 +2,8 @@ import Foundation
 
 struct DashboardData {
     typealias Row = (String, String)
-    static let names = ["Memori", "Jaringan", "SSD & SMART", "Daya & kipas",
-                        "Aktivitas GPU", "Inventaris sistem", "Pintasan"]
+    static let names = [localText("Memori", "Memory"), localText("Jaringan", "Network"), "SSD & SMART", localText("Daya & kipas", "Power & fan"),
+                        localText("Aktivitas GPU", "GPU activity"), localText("Inventaris sistem", "System inventory"), localText("Pintasan", "Shortcuts")]
     let s: MonitorSnapshot?
 
     private func number<T>(_ value: T?, _ suffix: String = "") -> String {
@@ -20,11 +20,33 @@ struct DashboardData {
         "\(MonitorFormat.rate(a)) / \(MonitorFormat.rate(b))"
     }
 
-    var thermal: String { s?.thermal_state ?? "—" }
-    var pressure: String { s?.memory_pressure ?? "—" }
-    var smart: String { (s?.smart?.status_ok).map { $0 ? "OK" : "WARN" } ?? "—" }
+    var power: String {
+        switch s?.power_source {
+        case "AC Power": return localText("Daya AC", "AC power")
+        case "Battery Power": return localText("Baterai", "Battery")
+        case "UPS Power": return "UPS"
+        default: return s?.power_source ?? "—"
+        }
+    }
+
+    var thermal: String {
+        switch s?.thermal_state {
+        case "Fair": return localText("Hangat", "Fair")
+        case "Serious": return localText("Panas", "Serious")
+        case "Critical": return localText("Kritis", "Critical")
+        default: return s?.thermal_state ?? "—"
+        }
+    }
+    var pressure: String {
+        switch s?.memory_pressure {
+        case "Warning": return localText("Waspada", "Warning")
+        case "Critical": return localText("Kritis", "Critical")
+        default: return s?.memory_pressure ?? "—"
+        }
+    }
+    var smart: String { (s?.smart?.status_ok).map { $0 ? "OK" : localText("Waspada", "Warning") } ?? "—" }
     var temperature: String { s?.smart?.temperature_c.map { String(format: "%.1f °C", $0) } ?? "—" }
-    var lowPower: String { s?.low_power_mode.map { $0 ? "On" : "Off" } ?? "—" }
+    var lowPower: String { s?.low_power_mode.map { $0 ? localText("Aktif", "On") : localText("Nonaktif", "Off") } ?? "—" }
     var memory: String { MonitorFormat.memPair(used: s?.memory_used_bytes, total: s?.memory_total_bytes) }
     var disk: String { MonitorFormat.memPair(used: s?.root_statvfs_used_bytes, total: s?.root_statvfs_total_bytes) }
     var swap: String { MonitorFormat.swap(used: s?.swap_used_bytes, total: s?.swap_total_bytes)
@@ -32,104 +54,129 @@ struct DashboardData {
 
     var alerts: [String] {
         var list: [String] = []
-        if smart == "WARN" { list.append("SMART WARN") }
+        if smart == localText("Waspada", "Warning") { list.append(localText("Peringatan SMART", "SMART warning")) }
         if let level = s?.memory_pressure_level, level >= 2 {
-            list.append(level >= 4 ? "Memori kritis" : "Tekanan memori")
+            list.append(level >= 4 ? localText("Memori kritis", "Critical memory pressure") : localText("Tekanan memori", "Memory pressure"))
         }
-        if !["Nominal", "--", "—"].contains(thermal) { list.append("Termal " + thermal) }
+        if !["Nominal", "--", "—"].contains(thermal) { list.append(localText("Termal ", "Thermal ") + thermal) }
         return list
+    }
+
+    static let memoryLabels = [localText("Aplikasi", "App"), localText("Terkunci", "Wired"), localText("Terkompresi", "Compressed"), "Cache"]
+    var memorySegments: [Int64?] {
+        [s?.memory_app_bytes, s?.memory_wired_bytes, s?.memory_compressed_bytes, s?.memory_cache_bytes]
+    }
+
+    var fanSpeed: String {
+        guard let rpm = s?.fan_rpm, let maximum = s?.fan_max_rpm, maximum > 0 else { return "—" }
+        return MonitorFormat.percent(Double(rpm) * 100 / Double(maximum))
+    }
+
+    func context(_ metric: Metric) -> [Row] {
+        switch metric {
+        case .gpu: return Array(rows("4").dropFirst())
+        case .memory:
+            return zip(Self.memoryLabels, memorySegments).map { ($0.0, bytes($0.1)) }
+                + [(localText("Bebas", "Free"), bytes(s?.memory_free_bytes))]
+        case .download, .upload:
+            return [(localText("↓ Unduh", "↓ Download"), MonitorFormat.rate(s?.network_down_bps)),
+                    (localText("↑ Unggah", "↑ Upload"), MonitorFormat.rate(s?.network_up_bps)),
+                    ("Ethernet", MonitorFormat.linkSpeed(s?.ethernet?.link_speed_bps)),
+                    ("Wi-Fi", MonitorFormat.linkSpeed(s?.wifi?.link_speed_bps))]
+        case .fan:
+            return [(localText("Kipas", "Fan"), number(s?.fan_rpm, " RPM")), (localText("Maksimum", "Maximum"), number(s?.fan_max_rpm, " RPM")),
+                    (localText("Kecepatan", "Speed"), fanSpeed), (localText("Termal", "Thermal"), thermal)]
+        case .cpu: return []
+        }
     }
 
     var summaries: [[Row]] {
         [
-            [("Tekanan", pressure), ("Terpakai", memory), ("Cache", bytes(s?.memory_cache_bytes)), ("Swap", swap)],
-            [("↓ Unduh", MonitorFormat.rate(s?.network_down_bps)), ("↑ Unggah", MonitorFormat.rate(s?.network_up_bps)),
-             ("Sesi ↓", bytes(s?.network_session_down_bytes)), ("Sesi ↑", bytes(s?.network_session_up_bytes)),
+            [(localText("Tekanan", "Pressure"), pressure), (localText("Terpakai", "Used"), memory), ("Cache", bytes(s?.memory_cache_bytes)), ("Swap", swap)],
+            [(localText("↓ Unduh", "↓ Download"), MonitorFormat.rate(s?.network_down_bps)), (localText("↑ Unggah", "↑ Upload"), MonitorFormat.rate(s?.network_up_bps)),
+             (localText("Sesi ↓", "Session ↓"), bytes(s?.network_session_down_bytes)), (localText("Sesi ↑", "Session ↑"), bytes(s?.network_session_up_bytes)),
              ("Ethernet", MonitorFormat.linkSpeed(s?.ethernet?.link_speed_bps))],
-            [("Root /", disk), ("SMART", smart), ("Suhu SSD", temperature),
-             ("Sisa umur", number(s?.smart?.wear_remaining_percent, "%"))],
-            [("Termal", thermal), ("Kipas", number(s?.fan_rpm, " RPM")),
-             ("Sumber", s?.power_source ?? "—"), ("Low Power", lowPower)]
+            [(localText("Terpakai / total", "Used / total"), disk), ("SMART", smart), (localText("Suhu SSD", "SSD temp"), temperature),
+             (localText("Sisa umur", "Life left"), number(s?.smart?.wear_remaining_percent, "%"))],
+            [(localText("Termal", "Thermal"), thermal), (localText("Kipas", "Fan"), number(s?.fan_rpm, " RPM") + (fanSpeed == "—" ? "" : " · " + fanSpeed)),
+             (localText("Sumber", "Source"), power), (localText("Hemat daya", "Low power"), lowPower)]
         ]
     }
 
     private var config: [Row] {
         let inv = s?.inventory
-        return [("Router IPv4", inv?.ipv4_router ?? "—"),
+        return [(localText("Router IPv4", "IPv4 router"), inv?.ipv4_router ?? "—"),
                 ("DNS", inv?.global_dns_servers?.joined(separator: " · ") ?? "—"),
-                ("Open file objects", number(inv?.open_file_objects))]
+                (localText("Objek berkas terbuka", "Open file objects"), number(inv?.open_file_objects))]
     }
 
     private var volumes: [Row] {
-        guard let list = s?.inventory?.other_local_volumes else { return [("Volume lokal", "—")] }
-        if list.isEmpty { return [("Volume lokal", "Tidak ada")] }
+        guard let list = s?.inventory?.other_local_volumes else { return [(localText("Volume lokal", "Local volumes"), "—")] }
+        if list.isEmpty { return [(localText("Volume lokal", "Local volumes"), localText("Tidak ada", "None"))] }
         return list.map { ($0.mount ?? "—", pair($0.available_bytes, $0.total_bytes)) }
     }
 
     func rows(_ panel: String) -> [Row] {
         switch panel {
         case "0":
-            return [("", "Memori fisik · " + bytes(s?.memory_total_bytes)), ("Tekanan", pressure),
-                    ("App", bytes(s?.memory_app_bytes)), ("Wired", bytes(s?.memory_wired_bytes)),
-                    ("Compressed", bytes(s?.memory_compressed_bytes)), ("Cached", bytes(s?.memory_cache_bytes)),
-                    ("Bebas", bytes(s?.memory_free_bytes)), ("Swap", swap), ("", "Memori virtual"),
-                    ("Pageouts", number(s?.vm_pageouts)), ("Kompresi", number(s?.vm_compressions)),
-                    ("Dekompresi", number(s?.vm_decompressions))]
+            return [("", localText("Memori fisik · ", "Physical memory · ") + bytes(s?.memory_total_bytes)), (localText("Tekanan", "Pressure"), pressure),
+                    (localText("Aplikasi", "App"), bytes(s?.memory_app_bytes)), (localText("Terkunci", "Wired"), bytes(s?.memory_wired_bytes)),
+                    (localText("Terkompresi", "Compressed"), bytes(s?.memory_compressed_bytes)), ("Cache", bytes(s?.memory_cache_bytes)),
+                    (localText("Bebas", "Free"), bytes(s?.memory_free_bytes)), ("Swap", swap), ("", localText("Memori virtual", "Virtual memory")),
+                    (localText("Halaman keluar", "Pageouts"), number(s?.vm_pageouts)), (localText("Kompresi", "Compressions"), number(s?.vm_compressions)),
+                    (localText("Dekompresi", "Decompressions"), number(s?.vm_decompressions))]
         case "1":
             let e = s?.ethernet
             let w = s?.wifi
             return [("", "Ethernet · " + (e?.interface ?? "—")), ("IPv4", e?.ipv4 ?? "—"),
-                    ("Link", MonitorFormat.linkSpeed(e?.link_speed_bps)),
-                    ("Unduh / unggah", rates(e?.down_bps, e?.up_bps)),
-                    ("Sesi ↓ / ↑", pair(e?.session_down_bytes, e?.session_up_bytes)),
+                    (localText("Kecepatan tautan", "Link speed"), MonitorFormat.linkSpeed(e?.link_speed_bps)),
+                    (localText("Unduh / unggah", "Download / upload"), rates(e?.down_bps, e?.up_bps)),
+                    (localText("Sesi ↓ / ↑", "Session ↓ / ↑"), pair(e?.session_down_bytes, e?.session_up_bytes)),
                     ("", "Wi-Fi · " + (w?.interface ?? "—")), ("IPv4", w?.ipv4 ?? "—"),
-                    ("Link", MonitorFormat.linkSpeed(w?.link_speed_bps)),
-                    ("Unduh / unggah", rates(w?.down_bps, w?.up_bps)),
-                    ("Sesi ↓ / ↑", pair(w?.session_down_bytes, w?.session_up_bytes)),
-                    ("RSSI / Noise", number(w?.rssi_dbm, " dBm") + " / " + number(w?.noise_dbm, " dBm")),
-                    ("Channel / PHY", number(w?.channel) + " · " + (w?.phy ?? "—")), ("", "Konfigurasi")] + config
+                    (localText("Kecepatan tautan", "Link speed"), MonitorFormat.linkSpeed(w?.link_speed_bps)),
+                    (localText("Unduh / unggah", "Download / upload"), rates(w?.down_bps, w?.up_bps)),
+                    (localText("Sesi ↓ / ↑", "Session ↓ / ↑"), pair(w?.session_down_bytes, w?.session_up_bytes)),
+                    (localText("RSSI / Derau", "RSSI / noise"), number(w?.rssi_dbm, " dBm") + " / " + number(w?.noise_dbm, " dBm")),
+                    (localText("Kanal / PHY", "Channel / PHY"), number(w?.channel) + " · " + (w?.phy ?? "—")), ("", localText("Konfigurasi", "Configuration"))] + config
         case "2":
             let a = s?.smart
-            let io: [Row] = [("", a?.model ?? "NVMe"), ("Terpakai / total", disk),
-                             ("Tersedia", bytes(s?.root_statvfs_available_bytes)),
-                             ("Baca / tulis", rates(s?.disk_read_bps, s?.disk_write_bps)),
-                             ("Sesi baca / tulis", pair(s?.disk_session_read_bytes, s?.disk_session_write_bytes)),
-                             ("Total baca / tulis", MonitorFormat.tbX100(a?.read_tb_x100) + " / " + MonitorFormat.tbX100(a?.written_tb_x100))]
-            let health: [Row] = [("", "SMART"), ("Status", smart), ("Critical warning", number(a?.critical_warning)),
-                                 ("Suhu SSD", temperature), ("Umur terpakai", number(a?.percentage_used, "%")),
-                                 ("Sisa umur", number(a?.wear_remaining_percent, "%")),
-                                 ("Spare", number(a?.available_spare_percent, "%")),
-                                 ("Ambang spare", number(a?.available_spare_threshold_percent, "%")),
-                                 ("Media errors", number(a?.media_errors)), ("Power on", number(a?.power_on_hours, " jam")),
-                                 ("Power cycles", number(a?.power_cycles)), ("", "Volume lokal · bebas / total")]
+            let io: [Row] = [("", a?.model ?? "NVMe"), (localText("Terpakai / total", "Used / total"), disk),
+                             (localText("Tersedia", "Available"), bytes(s?.root_statvfs_available_bytes)),
+                             (localText("Baca / tulis", "Read / write"), rates(s?.disk_read_bps, s?.disk_write_bps)),
+                             (localText("Sesi baca / tulis", "Session read / write"), pair(s?.disk_session_read_bytes, s?.disk_session_write_bytes)),
+                             (localText("Total baca / tulis", "Total read / write"), MonitorFormat.tbX100(a?.read_tb_x100) + " / " + MonitorFormat.tbX100(a?.written_tb_x100))]
+            let health: [Row] = [("", "SMART"), ("Status", smart), (localText("Peringatan kritis", "Critical warning"), number(a?.critical_warning)),
+                                 (localText("Suhu SSD", "SSD temp"), temperature), (localText("Umur terpakai", "Life used"), number(a?.percentage_used, "%")),
+                                 (localText("Sisa umur", "Life left"), number(a?.wear_remaining_percent, "%")),
+                                 (localText("Cadangan", "Spare"), number(a?.available_spare_percent, "%")),
+                                 (localText("Ambang cadangan", "Spare threshold"), number(a?.available_spare_threshold_percent, "%")),
+                                 (localText("Galat media", "Media errors"), number(a?.media_errors)), (localText("Waktu menyala", "Power-on time"), number(a?.power_on_hours, localText(" jam", " h"))),
+                                 (localText("Siklus daya", "Power cycles"), number(a?.power_cycles)), ("", localText("Volume lokal · bebas / total", "Local volumes · free / total"))]
             return io + health + volumes
         case "3":
-            let speed = s?.fan_rpm.flatMap { rpm in
-                s?.fan_max_rpm.flatMap { $0 > 0 ? Double(rpm) * 100 / Double($0) : nil }
-            }
-            return [("", "Pendinginan"), ("Termal", thermal), ("Kipas", number(s?.fan_rpm, " RPM")),
-                    ("Maksimum", number(s?.fan_max_rpm, " RPM")), ("Kecepatan", MonitorFormat.percent(speed)),
-                    ("", "Daya"), ("Sumber", s?.power_source ?? "—"), ("Rating adaptor", number(s?.adapter_rating_w, " W")),
-                    ("Low Power Mode", lowPower)]
+            return [("", localText("Pendinginan", "Cooling")), (localText("Termal", "Thermal"), thermal), (localText("Kipas", "Fan"), number(s?.fan_rpm, " RPM")),
+                    (localText("Maksimum", "Maximum"), number(s?.fan_max_rpm, " RPM")), (localText("Kecepatan", "Speed"), fanSpeed),
+                    ("", localText("Daya", "Power")), (localText("Sumber", "Source"), power), (localText("Daya adaptor", "Adapter rating"), number(s?.adapter_rating_w, " W")),
+                    (localText("Mode hemat daya", "Low power mode"), lowPower)]
         case "4":
-            return [("", "IOAccelerator"), ("Device", MonitorFormat.percent(s?.gpu_percent)),
+            return [("", "IOAccelerator"), (localText("Perangkat", "Device"), MonitorFormat.percent(s?.gpu_percent)),
                     ("Renderer", MonitorFormat.percent(s?.gpu_renderer_percent)), ("Tiler", MonitorFormat.percent(s?.gpu_tiler_percent))]
         case "5":
-            var rows: [Row] = [("", "Perangkat"), ("Model", s?.model ?? "—"), ("Chip", s?.chip ?? "—"),
-                               ("CPU logis", number(s?.logical_cpus)), ("Memori", bytes(s?.memory_total_bytes)),
-                               ("macOS", s?.macos_version ?? "—"), ("Uptime", MonitorFormat.uptime(s?.uptime_seconds)),
-                               ("Proses", number(s?.processes)), ("Load 1 / 5 / 15 m", MonitorFormat.loadAvg(s?.load_average)),
-                               ("", "Layar · CoreGraphics")]
+            var rows: [Row] = [("", localText("Perangkat", "Device")), ("Model", s?.model ?? "—"), ("Chip", s?.chip ?? "—"),
+                               (localText("CPU logis", "Logical CPUs"), number(s?.logical_cpus)), (localText("Memori", "Memory"), bytes(s?.memory_total_bytes)),
+                               ("macOS", s?.macos_version ?? "—"), (localText("Waktu aktif", "Uptime"), MonitorFormat.uptime(s?.uptime_seconds)),
+                               (localText("Proses", "Processes"), number(s?.processes)), (localText("Beban 1 / 5 / 15 mnt", "Load 1 / 5 / 15 min"), MonitorFormat.loadAvg(s?.load_average)),
+                               ("", localText("Layar · CoreGraphics", "Displays · CoreGraphics"))]
             for d in s?.inventory?.displays ?? [] {
                 let hz = d.refresh_hz.map { String(format: "%.1f Hz", $0) } ?? "—"
-                rows.append(("Display ID " + number(d.id), number(d.width_px) + " × " + number(d.height_px) + " px · " + hz))
+                rows.append((localText("ID layar ", "Display ID ") + number(d.id), number(d.width_px) + " × " + number(d.height_px) + " px · " + hz))
             }
-            if s?.inventory?.displays?.isEmpty != false { rows.append(("Display", "—")) }
-            return rows + [("", "Volume lokal · bebas / total")] + volumes + [("", "Sistem")] + config
+            if s?.inventory?.displays?.isEmpty != false { rows.append((localText("Layar", "Displays"), "—")) }
+            return rows + [("", localText("Volume lokal · bebas / total", "Local volumes · free / total"))] + volumes + [("", localText("Sistem", "System"))] + config
         default:
-            return [("", "Navigasi"), ("CPU / GPU / Memori", "1 / 2 / 3"), ("Unduh / Kipas", "4 / 5"),
-                    ("Inventaris", "I"), ("Tutup detail", "Esc"), ("", "Kontrol"), ("Jeda / lanjut", "P atau Spasi"),
-                    ("Segarkan", "R"), ("Tema", "T"), ("Inspector", "⌥⌘I")]
+            return [("", localText("Navigasi", "Navigation")), (localText("CPU / GPU / Memori", "CPU / GPU / Memory"), "1 / 2 / 3"), (localText("Jaringan / Kipas", "Network / Fan"), "4 / 5"),
+                    (localText("Inventaris", "Inventory"), "I"), (localText("Tutup detail", "Close details"), "Esc"), ("", localText("Kontrol", "Controls")), (localText("Jeda / lanjut", "Pause / resume"), localText("P atau Spasi", "P or Space")),
+                    (localText("Segarkan", "Refresh"), "R"), (localText("Tema", "Theme"), "T"), ("Inspector", "⌥⌘I")]
         }
     }
 }

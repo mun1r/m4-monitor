@@ -192,7 +192,7 @@ static void test_render_frame_smoke(void) {
     static char fbuf[32768];
     StrBuf sb;
     sb_init(&sb, fbuf, sizeof(fbuf));
-    render_frame(&s, 120, 30, &sb);
+    render_frame(&s, 120, 29, &sb);
     assert(contains(sb.data, "M4 Monitor"));
     assert(contains(sb.data, "load 1.86 1.68 1.66"));
     assert(contains(sb.data, "Total "));
@@ -204,8 +204,8 @@ static void test_render_frame_smoke(void) {
     assert(contains(sb.data, "GPU"));
     assert(contains(sb.data, "SYSTEM"));
     assert(contains(sb.data, "Thermal "));
-    assert(contains(sb.data, "compact"));
-    assert(contains(sb.data, "refresh 2s"));
+    assert(contains(sb.data, "Compact"));
+    assert(contains(sb.data, " 2s"));
     assert(count_lines(sb.data) <= 30);
 
     s.diag = true;
@@ -231,7 +231,7 @@ static void test_render_frame_smoke(void) {
     assert(contains(sb.data, "written"));
     assert(!contains(sb.data, "wear "));
     assert(!contains(sb.data, "°C"));
-    assert(contains(sb.data, "full"));
+    assert(contains(sb.data, "Full"));
 
     s.snap.smart_status_ok = 0;
     s.ascii = true;
@@ -283,7 +283,7 @@ static void test_layout_fit_and_toggle(void) {
     assert(s.force_full == false && s.compact == false);
     sb_init(&sb, fbuf, sizeof(fbuf));
     render_frame(&s, 120, 31, &sb);
-    assert(contains(sb.data, "compact"));
+    assert(contains(sb.data, "Compact"));
 
     s.paused = true;
     s.snap.uptime = 12 * 86400 + 10 * 3600 + 30 * 60;
@@ -298,7 +298,7 @@ static void test_layout_fit_and_toggle(void) {
     sb_init(&sb, fbuf, sizeof(fbuf));
     render_frame(&s, 64, 14, &sb);
     assert(max_line_cols(sb.data) <= 64);
-    assert(contains(sb.data, "refresh 2s"));
+    assert(contains(sb.data, " 2s"));
 
     s.compact = false;
     sb_init(&sb, fbuf, sizeof(fbuf));
@@ -394,7 +394,7 @@ static void test_high_load_no_dangling_and_fit(void) {
         for (int status = -1; status <= 1; status++) {
             s.snap.smart_status_ok = status;
             sb_init(&sb, fbuf, sizeof(fbuf));
-            render_frame(&s, 120, 30, &sb);
+            render_frame(&s, 120, 29, &sb);
             strip_ansi(sb.data, plain, sizeof(plain));
             char expected[32];
             snprintf(expected, sizeof(expected), "SMART   %s", labels[status + 1]);
@@ -410,7 +410,7 @@ static void test_high_load_no_dangling_and_fit(void) {
 
     s.compact = false;
     sb_init(&sb, fbuf, sizeof(fbuf));
-    render_frame(&s, 120, 30, &sb);
+    render_frame(&s, 120, 29, &sb);
     strip_ansi(sb.data, plain, sizeof(plain));
     assert(contains(plain, "Wear 0%"));
     assert(!contains(plain, "used 0%"));
@@ -425,7 +425,7 @@ static void test_high_load_no_dangling_and_fit(void) {
     s.snap.thermal_state = 1;
     s.snap.low_power_mode = 1;
     sb_init(&sb, fbuf, sizeof(fbuf));
-    render_frame(&s, 120, 30, &sb);
+    render_frame(&s, 120, 29, &sb);
     strip_ansi(sb.data, plain, sizeof(plain));
     assert(!contains(plain, "SoC"));
     assert(contains(plain, "Render  ") && contains(plain, "Tiler   "));
@@ -447,7 +447,7 @@ static void test_high_load_no_dangling_and_fit(void) {
     sb_init(&sb, fbuf, sizeof(fbuf));
     render_frame(&s, 120, 36, &sb);
     strip_ansi(sb.data, plain, sizeof(plain));
-    assert(contains(plain, "refresh 8s"));
+    assert(contains(plain, "± 8s"));
     s.interval_s = 2;
 
     /* Narrow compact: no mid-word footer chop, no trailing space, atomic P:/E: */
@@ -461,7 +461,7 @@ static void test_high_load_no_dangling_and_fit(void) {
     render_frame(&s, 40, 12, &sb);
     strip_ansi(sb.data, plain, sizeof(plain));
     assert(!contains(plain, "inte"));
-    assert(contains(plain, "q · c · sp · +/-"));
+    assert(contains(plain, "P · C · ± 2s"));
     sb_init(&sb, fbuf, sizeof(fbuf));
     render_frame(&s, 30, 12, &sb);
     strip_ansi(sb.data, plain, sizeof(plain));
@@ -576,7 +576,7 @@ static void test_system_metrics(void) {
     assert(contains(buf, "wifi_noise: -93 dBm"));
     assert(contains(buf, "power_source: AC Power"));
     sb_init(&out, buf, sizeof(buf));
-    render_frame(&state, 120, 30, &out);
+    render_frame(&state, 120, 29, &out);
     strip_ansi(buf, plain, sizeof(plain));
     assert(contains(plain, "Apple M4"));
     assert(contains(plain, "-52 dBm"));
@@ -711,7 +711,7 @@ static void test_live_contracts(void) {
     static char buf[32768];
     StrBuf out;
     sb_init(&out, buf, sizeof(buf));
-    render_frame(&s, 120, 30, &out);
+    render_frame(&s, 120, 29, &out);
     assert(contains(buf, "11s "));
     assert(!contains(buf, "\x1b[38;2;187;154;247m"));
     assert(contains(buf, "\x1b[38;2;122;162;247m"));
@@ -864,14 +864,14 @@ static void test_standards_compliance(void) {
     static char fbuf[32768];
     StrBuf sb;
     sb_init(&sb, fbuf, sizeof(fbuf));
-    render_frame(&s, 120, 30, &sb);
+    render_frame(&s, 120, 29, &sb);
     assert(contains(sb.data, "\x1b[38;5;"));
     assert(!contains(sb.data, "\x1b[38;2;"));
     assert(contains(sb.data, "50%"));
 
     s.color_depth = COLOR_16;
     sb_init(&sb, fbuf, sizeof(fbuf));
-    render_frame(&s, 120, 30, &sb);
+    render_frame(&s, 120, 29, &sb);
     assert(!contains(sb.data, "\x1b[38;2;"));
     assert(!contains(sb.data, "\x1b[38;5;"));
     assert(contains(sb.data, "\x1b[94m") || contains(sb.data, "\x1b[1;94m") ||
@@ -881,6 +881,10 @@ static void test_standards_compliance(void) {
 static void test_living_views(void) {
     TuiState state = { .interval_s = 2, .color = true };
     state.snap.core_count = 10;
+    state.snap.smart_wear_remaining = 97;
+    state.snap.fan = (FanReading){1000, 4900};
+    state.snap.mem_used = 8;
+    state.snap.total_memory = 16;
     state.snap.cpu_x10 = 999;
     tui_record_sample(&state, 0);
     for (int i = 1; i <= 60; i++) {
@@ -892,12 +896,43 @@ static void test_living_views(void) {
     char raw[32768], plain[32768];
     StrBuf out;
     sb_init(&out, raw, sizeof(raw));
+    // The Ember launch size must use the same panels as a taller window.
+    for (int height = 30; height <= 36; height++) {
+        state.nerd = true;
+        state.diag = true;
+        sb_init(&out, raw, sizeof(raw));
+        render_frame(&state, 120, height, &out);
+        assert(count_lines(raw) <= height);
+        assert(max_line_cols(raw) <= 120);
+        assert(contains(raw, "FAN") && contains(raw, "SMART") && contains(raw, "NETWORK"));
+        assert(contains(raw, "Swap ") && contains(raw, "Session "));
+    }
+    state.nerd = state.diag = false;
+    sb_init(&out, raw, sizeof(raw));
     render_frame(&state, 120, 36, &out);
     assert(out.len < 16383);
     strip_ansi(raw, plain, sizeof(plain));
+    assert(contains(plain, "Life 97%") && !contains(plain, "Wear 97%"));
+    assert(contains(plain, "━━━") && !contains(plain, "█"));
+    assert(contains(plain, "P Pause") && contains(plain, "S Snapshot") && contains(plain, "Q Quit"));
     assert(contains(plain, "Avg 25.0%") && contains(plain, "Peak 50.0%"));
     assert(contains(plain, "FAN") && contains(plain, "SMART") && contains(plain, "NETWORK"));
     assert(contains(plain, "\xe2\xa0") || contains(plain, "\xe2\xa1"));
+    // The trace must not connect the two readings across the missing CPU interval.
+    assert(contains(plain, "⡀                    "));
+    for (int cores = 10; cores <= 20 && cores <= MAX_CORES; cores += 5) {
+        state.snap.core_count = (size_t)cores;
+        for (int i = 0; i < cores; i++) {
+            state.snap.core_slots[i] = i;
+            state.snap.core_pcts[i] = 1000;
+        }
+        for (int h = 30; h <= 40; h++) {
+            sb_init(&out, raw, sizeof(raw));
+            render_frame(&state, 100, h, &out);
+            assert(out.len < 16383 && max_line_cols(raw) <= 100 && count_lines(raw) <= h);
+            assert(contains(raw, "Swap ") && !contains(raw, "clipped"));
+        }
+    }
     assert(handle_key_byte(&state, 'u') == KEY_REDRAW && state.ascii);
     for (int key = '1'; key <= '8'; key++) {
         assert(handle_key_byte(&state, key) == KEY_REDRAW);
@@ -918,7 +953,50 @@ static void test_living_views(void) {
     assert(state.samples == 60);
 }
 
+static void test_sensor_navigation(void) {
+    TuiState state = {.interval_s = 2};
+    state.snap = snapshot_empty();
+    char raw[32768], plain[32768];
+    StrBuf out;
+    for (int i = 0; i < 2; i++) {
+        tui_record_sample(&state, i * 2000);
+        sb_init(&out, raw, sizeof(raw));
+        render_frame(&state, 120, 30, &out);
+        strip_ansi(raw, plain, sizeof(plain));
+        assert(contains(plain, "CPU [1]") && contains(plain, "NETWORK [4]"));
+        assert(contains(plain, "FAN [7]") && contains(plain, "SMART [8]"));
+        assert(contains(plain, i ? "No readings" : "Waiting for data"));
+    }
+    state.ascii = true;
+    state.compact = true;
+    state.snap.total_memory = 16;
+    state.snap.mem_used = 8;
+    state.snap.root_total = 4;
+    state.snap.root_used = 1;
+    sb_init(&out, raw, sizeof(raw));
+    render_frame(&state, 120, 30, &out);
+    strip_ansi(raw, plain, sizeof(plain));
+    assert(contains(plain, "50.0%") && contains(plain, "25.0%"));
+    state.compact = false;
+    sb_init(&out, raw, sizeof(raw));
+    render_frame(&state, 80, 24, &out);
+    strip_ansi(raw, plain, sizeof(plain));
+    assert(contains(plain, "[1] CPU") && contains(plain, "[8] SMART"));
+    assert(max_line_cols(raw) <= 80);
+    assert(handle_key_byte(&state, 'p') == KEY_REDRAW);
+    assert(handle_key_byte(&state, '6') == KEY_REDRAW);
+    strcpy(state.snap.model, "Mac Alpha Beta Gamma");
+    sb_init(&out, raw, sizeof(raw));
+    render_frame(&state, 20, 8, &out);
+    strip_ansi(raw, plain, sizeof(plain));
+    assert(contains(plain, "Paused") && contains(plain, "Beta Gamma"));
+    assert(!contains(plain, "Alpha Bet"));
+    assert(handle_key_byte(&state, 27) == KEY_REDRAW);
+    assert(state.paused && !state.panel);
+}
+
 int main(void) {
+    test_sensor_navigation();
     test_living_views();
     test_live_contracts();
     test_formatters();
@@ -936,6 +1014,6 @@ int main(void) {
     test_term_dequeue_and_sample_guards();
     test_strbuf_sleep_and_ascii_sanitization();
     test_standards_compliance();
-    printf("monitor_test: 17 passed, 0 failed\n");
+    printf("monitor_test: 18 passed, 0 failed\n");
     return 0;
 }
