@@ -23,6 +23,7 @@ final class DashboardController: ZeroKitPageController {
     }
 
     private var history = DashboardHistory()
+    private var limits = Metric.allCases.map { DashboardHistory().chartLimit($0, physicalLimit: 1) }
     private var metric: Metric = .cpu
     private var panel: String?
     private var scrollY = ScrollAxisState()
@@ -77,6 +78,10 @@ final class DashboardController: ZeroKitPageController {
                 self.lastSample = now
                 self.errorMessage = nil
                 self.history.record(snap, at: now)
+                // Rescale once per sample, independently of the bloom animation.
+                self.limits = Metric.allCases.map { item in
+                    self.history.chartLimit(item, physicalLimit: self.maximum(item))
+                }
             case .failure(let err):
                 self.errorMessage = err.localizedDescription
             }
@@ -186,11 +191,13 @@ final class DashboardController: ZeroKitPageController {
         view.bloom(flower, metric, phase, min(1, (history.samples.last?[metric] ?? 0) / maximum(metric)))
         view.hit("flower", flower, "Metrik berikutnya")
         let chart = CGRect(x: w * 0.264, y: 66, width: w * 0.39, height: heroH)
-        view.chart(chart, history, metric, maximum(metric), panel == nil ? pointerPt : nil,
+        // Keep the bloom tied to physical load even as the plot zooms in.
+        let limit = limits[metric.rawValue]
+        view.chart(chart, history, metric, limit, panel == nil ? pointerPt : nil,
                    paused || errorMessage != nil)
-        view.metrics(CGRect(x: w * 0.68, y: 66, width: w * 0.32 - 18, height: heroH), history, metric)
+        view.metrics(CGRect(x: w * 0.68, y: 66, width: w * 0.32 - 18, height: heroH), history, metric, limits)
         view.cores(CGRect(x: 0, y: coreY, width: w, height: coreH), data, rows)
-        view.groups(CGRect(x: 0, y: groupY, width: w, height: footerY - groupY), data)
+        view.groups(CGRect(x: 0, y: groupY, width: w, height: footerY - groupY), data, panel == nil ? pointerPt : nil)
         var status = paused ? "Dijeda" : (lastSample == nil ? "Memuat…" : "Aktif · 2 dtk")
         if let error = errorMessage {
             let age = lastSample.map { "\(max(0, Int(-$0.timeIntervalSinceNow))) dtk lalu · " } ?? ""
@@ -200,7 +207,7 @@ final class DashboardController: ZeroKitPageController {
         } else if let s = snapshot {
             status += "     macOS \(s.macos_version ?? "—") · \(s.processes.map { String($0) } ?? "—") proses · \(data.thermal)"
         }
-        view.footer(w, footerY, status, !data.alerts.isEmpty || errorMessage != nil)
+        view.footer(w, footerY, status, !data.alerts.isEmpty || errorMessage != nil, paused || lastSample == nil)
         if let panel, let index = Int(panel) {
             view.sheet(bounds, index, data.rows(panel), accent, &scrollY)
         }

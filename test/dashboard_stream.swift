@@ -15,7 +15,7 @@ struct DashboardStreamTest {
 
     @MainActor
     static func main() async throws {
-        precondition(MonitorFormat.swap(used: 0, total: 0) == "Swap: Not allocated")
+        precondition(MonitorFormat.swap(used: 0, total: 0) == "Swap: Belum dialokasikan")
         precondition(MonitorFormat.swap(used: nil, total: nil) == "Swap: --")
         precondition(MonitorFormat.swap(used: 0, total: 1024) == "Swap: 0 B / 1.0 KiB")
         var history = DashboardHistory()
@@ -23,8 +23,21 @@ struct DashboardStreamTest {
         history.append([100, nil, -1, 0, .nan, .infinity], at: start)
         precondition(history.stats(.memory).average == nil && history.stats(.fan).peak == nil)
         precondition(history.stats(.upload).count == 0 && history.stats(.download).average == 0)
+        var zoom = DashboardHistory()
+        zoom.append([3.2, 12, 9, 0.0005, nil, 0.04], at: start)
+        precondition(zoom.chartLimit(.cpu, physicalLimit: 100) == 10)
+        precondition(zoom.chartLimit(.gpu, physicalLimit: 100) == 25)
+        precondition(zoom.chartLimit(.memory, physicalLimit: 16) == 16)
+        precondition(zoom.chartLimit(.download, physicalLimit: 1) >= 0.04)
+        precondition(zoom.chartLimit(.download, physicalLimit: 1) == zoom.chartLimit(.upload, physicalLimit: 1))
+        precondition(Metric.download.format(0.000511) == "511 B/s")
+        precondition(Metric.download.format(0) == "0 B/s")
+        precondition(Metric.upload.format(nil) == "—")
+        zoom.append([99, nil, nil, nil, nil, nil], at: start.addingTimeInterval(2))
+        precondition(zoom.chartLimit(.cpu, physicalLimit: 100) == 100)
+        precondition(zoom.stats(.gpu).count == 1)
         let fixture = Data("""
-        {"cpu_percent":0,"memory_used_bytes":1073741824,"network_down_bps":1250000,"fan_rpm":1200}
+        {"cpu_percent":0,"memory_used_bytes":1073741824,"network_down_bps":1250000,"fan_rpm":1200,"power_source":"AC Power","low_power_mode":false,"memory_app_bytes":512}
         """.utf8)
         let reading = try JSONDecoder().decode(MonitorSnapshot.self, from: fixture)
         history.record(reading, at: start.addingTimeInterval(2))
@@ -38,7 +51,9 @@ struct DashboardStreamTest {
         precondition(history.stats(.cpu).peak == 59 && history.stats(.cpu).average == 29.5)
         let data = DashboardData(s: reading)
         precondition(data.summaries.count == 4)
-        precondition(data.rows("3").contains { $0.0 == "Low Power Mode" && $0.1 == data.lowPower })
+        precondition(data.power == "Daya AC" && data.lowPower == "Nonaktif")
+        precondition(data.memorySegments[0] == 512 && data.memorySegments.count == DashboardData.memoryLabels.count)
+        precondition(data.rows("3").contains { $0.0 == "Mode hemat daya" && $0.1 == data.lowPower })
         precondition(!data.rows("3").contains { $0.0 == "Keep Awake" })
         precondition(!data.rows("help").contains { $0.1 == "A" })
         for index in DashboardData.names.indices {

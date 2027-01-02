@@ -129,7 +129,7 @@ struct MonitorSnapshot: Codable, Sendable {
 enum MonitorFormat {
     static func swap(used: Int64?, total: Int64?) -> String {
         guard let total, total >= 0 else { return "Swap: --" }
-        if total == 0 { return "Swap: Not allocated" }
+        if total == 0 { return "Swap: Belum dialokasikan" }
         return "Swap: \(bytes(used)) / \(bytes(total))"
     }
 
@@ -378,15 +378,23 @@ final class SnapshotPoller {
 enum Metric: Int, CaseIterable {
     case cpu, gpu, memory, download, fan, upload
 
-    var unit: String { ["%", "%", " GiB", " MB/s", " RPM", " MB/s"][rawValue] }
-
-    func number(_ value: Double?) -> String {
-        guard let value else { return "—" }
-        return String(format: self == .fan ? "%.0f" : "%.1f", value)
+    // Network samples stay in decimal MB/s throughout history and statistics.
+    func display(_ value: Double?) -> (number: String, unit: String) {
+        guard let value else { return ("—", "") }
+        switch self {
+        case .download, .upload:
+            if value < 0.001 { return (String(format: "%.0f", value * 1_000_000), " B/s") }
+            if value < 1 { return (String(format: "%.1f", value * 1000), " kB/s") }
+            return (String(format: "%.1f", value), " MB/s")
+        case .fan: return (String(format: "%.0f", value), " RPM")
+        case .memory: return (String(format: "%.1f", value), " GiB")
+        case .cpu, .gpu: return (String(format: "%.1f", value), "%")
+        }
     }
 
     func format(_ value: Double?) -> String {
-        number(value) + (value == nil ? "" : unit)
+        let parts = display(value)
+        return parts.number + parts.unit
     }
 }
 
@@ -423,6 +431,20 @@ struct DashboardHistory {
     func stats(_ metric: Metric) -> (count: Int, average: Double?, peak: Double?) {
         let valid = samples.compactMap { $0[metric] }
         return (valid.count, valid.isEmpty ? nil : valid.reduce(0, +) / Double(valid.count), valid.max())
+    }
+
+    func chartLimit(_ metric: Metric, physicalLimit: Double) -> Double {
+        let peak = stats(metric).peak ?? 0
+        switch metric {
+        case .cpu, .gpu:
+            return [10.0, 25, 50, 75, 100].first { $0 >= peak } ?? peak
+        case .download, .upload:
+            let rate = max(stats(.download).peak ?? 0, stats(.upload).peak ?? 0)
+            let step: Double = pow(10.0, floor(log10(max(rate, 0.001))))
+            return [step, 2 * step, 5 * step, 10 * step].first { $0 >= rate } ?? rate
+        case .memory, .fan:
+            return max(1, physicalLimit, peak)
+        }
     }
 
     var span: Int {

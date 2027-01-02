@@ -69,7 +69,11 @@ struct LivingView {
         let pauseX = width - 205
         text(info, rect(181, 0, pauseX - 181 - 12, 65), 12, muted)
         button("btn.pause", rect(pauseX, 14, 82, 37), paused ? "Lanjut" : "Jeda", paused ? "play.fill" : "pause.fill")
-        button("btn.refresh", rect(width - 113, 14, 40, 37), "Segarkan", "arrow.clockwise")
+        if paused {
+            symbol("arrow.clockwise", width - 93, 32.5, muted, 13)
+        } else {
+            button("btn.refresh", rect(width - 113, 14, 40, 37), "Segarkan", "arrow.clockwise")
+        }
         button("theme", rect(width - 63, 14, 40, 37), "Tema", light ? "sun.max" : "moon")
     }
 
@@ -135,7 +139,7 @@ struct LivingView {
         }
     }
 
-    func metrics(_ r: CGRect, _ history: DashboardHistory, _ selected: Metric) {
+    func metrics(_ r: CGRect, _ history: DashboardHistory, _ selected: Metric, _ limits: [Double]) {
         let titles = ["CPU", "GPU", "Memori", "Unduh", "Kipas"]
         let symbols = ["cpu", "display", "memorychip", "wifi", "fan"]
         let h = min(44, (r.height - 12) / 5)
@@ -147,13 +151,17 @@ struct LivingView {
             let active = item == selected
             let color = tones[i]
             let value = item.format(history.samples.last?[item])
-            if active || hover == id { box(row, color, active ? 0.12 : 0.06, 12) }
+            let pressed = ctx.pressedElementID == id
+            if active || hover == id || pressed {
+                box(row, color, pressed ? 0.20 : (active ? 0.12 : 0.06), 12)
+            }
+            if active { box(rect(row.minX, row.midY - 9, 3, 18), color, 1, 1.5) }
             symbol(symbols[i], row.minX + 20, row.midY, color)
-            text(titles[i], rect(row.minX + 37, row.minY, 60, h), 13, active ? color : fg)
+            text(titles[i], rect(row.minX + 37, row.minY, 60, h), 13, active ? color : fg, bold: active)
             text(value, row.insetBy(dx: 12, dy: 0), 14, active ? color : fg, .trailing)
             if row.width > 246 {
                 let spark = rect(row.minX + 99, row.midY - 12, row.width - 207, 24)
-                trace(spark, history, item, max(1, history.stats(item).peak ?? 0), color)
+                trace(spark, history, item, limits[i], color)
             }
             hit(id, row, titles[i] + " " + value, selected: active)
         }
@@ -161,35 +169,42 @@ struct LivingView {
 
     func chart(_ r: CGRect, _ history: DashboardHistory, _ item: Metric, _ cap: Double,
                _ pointer: CGPoint?, _ stale: Bool) {
-        let titles = ["Aktivitas CPU", "Aktivitas GPU", "Memori terpakai", "Jaringan ↓ ↑", "Putaran kipas"]
+        let titles = ["Aktivitas CPU", "Aktivitas GPU", "Memori terpakai", "Unduh", "Putaran kipas"]
         let accent = tones[item.rawValue]
         let stats = history.stats(item)
         let y = r.midY - min(94, r.height / 2 - 5)
         let head = rect(r.minX, y, r.width, 19)
         text(titles[item.rawValue], head, 14, accent, bold: true)
         text("\(stats.count) sampel", head, 12, muted, .trailing)
-        let value = item.number(history.samples.last?[item])
+        let (value, unit) = item.display(history.samples.last?[item])
         let slot = r.width * 0.46
-        let unit = stats.count == 0 || value == "—" ? "" : item.unit
-        let font = min(56, (slot - CGFloat(unit.count) * 9) / (CGFloat(value.count) * 0.57))
+        let unitWidth = CGFloat(ctx.measureWidth(unit, role: .regular, sizePt: 16))
+        let natural = CGFloat(ctx.measureWidth(value, role: .regular, sizePt: 56))
+        let reference = CGFloat(ctx.measureWidth(item == .fan ? "0000" : "00.0", role: .regular, sizePt: 56))
+        let font = min(56, 56 * (slot - unitWidth - 8) / max(1, reference, natural))
         let measured = CGFloat(ctx.measureWidth(value, role: .regular, sizePt: font))
         text(value, rect(r.minX, y + 20, slot, 58), font)
-        text(unit, rect(r.minX + measured + 3, y + 35, 64, 30), 16, muted)
+        text(unit, rect(r.minX + measured + 3, y + 35, unitWidth + 4, 30), 16, muted)
         for (i, stat) in [stats.average, stats.peak].enumerated() {
             let x = r.minX + slot + CGFloat(i) * r.width * 0.27
             let label = rect(x, y + 27, r.width * 0.27, 20)
-            text(i == 0 ? "Average" : "Peak", label, 12, muted, .trailing)
+            text(i == 0 ? "Rata-rata" : "Puncak", label, 12, muted, .trailing)
             text(item.format(stat), label.offsetBy(dx: 0, dy: 21), r.width < 370 ? 12 : 14, fg, .trailing)
         }
         let plot = rect(r.minX, y + 84, r.width, max(28, 2 * (r.midY - y) - 109))
         for i in 0...3 { box(rect(plot.minX, plot.minY + CGFloat(i) * plot.height / 3, plot.width, 1), fg, 0.09) }
         trace(plot, history, item, cap, accent, filled: true)
         if item == .download { trace(plot, history, .upload, cap, tones[2]) }
+        if stats.count == 0 && (item != .download || history.stats(.upload).count == 0) {
+            let message = history.samples.isEmpty ? "Menunggu sampel…" : "Data belum tersedia"
+            text(message, plot, 12, muted, .center)
+        }
         let axis = rect(plot.minX, plot.maxY + 4, r.width, 18)
-        text("−\(history.span) dtk", axis, 11, muted)
+        if history.span > 0 { text("−\(history.span) dtk", axis, 11, muted) }
         if item == .download {
-            text("↓ Unduh  ", rect(plot.minX, axis.minY, r.width / 2, 18), 11, accent, .trailing)
-            text("↑ Unggah", rect(plot.midX, axis.minY, r.width / 2, 18), 11, tones[2])
+            text("↓ Unduh", rect(plot.minX, axis.minY, r.width * 0.35, 18), 11, accent, .trailing)
+            text("0–" + item.format(cap), axis, 11, muted, .center)
+            text("↑ Unggah", rect(plot.minX + r.width * 0.65, axis.minY, r.width * 0.35, 18), 11, tones[2])
         } else {
             text("0 – " + item.format(cap), axis, 11, muted, .center)
         }
@@ -201,11 +216,18 @@ struct LivingView {
         var tip = sample.time.formatted(date: .omitted, time: .standard) + " · " + item.format(sample[item])
         if item == .download { tip += " ↑ " + Metric.upload.format(sample[.upload]) }
         let width = min(plot.width, CGFloat(ctx.measureWidth(tip, role: .regular, sizePt: 12)) + 22)
-        let x = max(plot.minX, min(pointer.x - width / 2, plot.maxX - width))
-        let bubble = rect(x, plot.minY, width, 27)
+        let sampleX = plot.minX + plot.width * CGFloat(index) / CGFloat(max(1, history.samples.count - 1))
+        let x = max(plot.minX, min(sampleX - width / 2, plot.maxX - width))
+        let nearTop = (sample[item] ?? 0) > cap / 2
+        let bubble = rect(x, nearTop ? plot.maxY - 27 : plot.minY, width, 27)
         var overlay = self
         overlay.layer = .cardOverlays
-        overlay.box(rect(pointer.x, plot.minY, 1, plot.height), muted)
+        overlay.box(rect(sampleX, plot.minY, 1, plot.height), muted, 0.45)
+        if let reading = sample[item] {
+            let sampleY = plot.maxY - plot.height * CGFloat(reading / cap)
+            overlay.box(rect(sampleX - 4, sampleY - 4, 8, 8), bg, 1, 4)
+            overlay.box(rect(sampleX - 2.5, sampleY - 2.5, 5, 5), accent, 1, 2.5)
+        }
         overlay.box(bubble, fg, 1, 8)
         overlay.text(tip, bubble, 12, bg, .center)
     }
@@ -216,7 +238,7 @@ struct LivingView {
         let s = data.s
         let list = s?.cpu_cores ?? []
         let title = rect(24, r.midY - 20, 150, 20)
-        text("CPU · \(s?.logical_cpus ?? list.count) core", title, 14, fg, bold: true)
+        text("CPU · \(s?.logical_cpus ?? list.count) inti", title, 14, fg, bold: true)
         let split = "E " + MonitorFormat.percent(s?.cpu_e_percent) + "   P " + MonitorFormat.percent(s?.cpu_p_percent)
         text(split, title.offsetBy(dx: 0, dy: 21), 12, muted)
         let cols = max(1, (list.count + rows - 1) / rows)
@@ -236,7 +258,7 @@ struct LivingView {
         }
     }
 
-    func groups(_ r: CGRect, _ data: DashboardData) {
+    func groups(_ r: CGRect, _ data: DashboardData, _ pointer: CGPoint?) {
         let w = r.width / 4
         let s = data.s
         let margin: CGFloat = w < 240 ? 13 : 24
@@ -249,7 +271,9 @@ struct LivingView {
             let title = DashboardData.names[i]
             let head = rect(x, r.minY + 9, width, 32)
             let id = "panel.\(i)"
-            if hover == id { box(head.insetBy(dx: -5, dy: 0), fg, 0.06, 8) }
+            if hover == id || ctx.pressedElementID == id {
+                box(head.insetBy(dx: -5, dy: 0), fg, ctx.pressedElementID == id ? 0.13 : 0.06, 8)
+            }
             hit(id, head, title)
             symbol(["memorychip", "wifi", "internaldrive", "fan"][i], x + 9, head.midY, muted)
             text(title, rect(x + 25, head.minY, width - 40, 32), 14, fg, bold: true)
@@ -261,7 +285,7 @@ struct LivingView {
                 let labelW = min(width * 0.48, CGFloat(ctx.measureWidth(row.0, role: .regular, sizePt: size)) + 5)
                 text(row.0, rect(x, y, labelW, h), size, muted)
                 var color = fg
-                if row.0 == "SMART" { color = data.smart == "WARN" ? red : (data.smart == "OK" ? tones[0] : muted) }
+                if row.0 == "SMART" { color = data.smart == "Waspada" ? red : (data.smart == "OK" ? tones[0] : muted) }
                 if row.0 == "Tekanan", let level = s?.memory_pressure_level { color = level >= 2 ? red : tones[0] }
                 if row.0 == "Termal", s?.thermal_state != nil { color = data.thermal == "Nominal" ? tones[0] : red }
                 text(row.1, rect(x + labelW, y, width - labelW, h), size, color, .trailing)
@@ -273,7 +297,7 @@ struct LivingView {
             let total: Int64?
             switch i {
             case 0:
-                values = [s?.memory_app_bytes, s?.memory_wired_bytes, s?.memory_compressed_bytes, s?.memory_cache_bytes]
+                values = data.memorySegments
                 total = s?.memory_total_bytes
             case 2:
                 values = [s?.root_statvfs_used_bytes]
@@ -287,16 +311,24 @@ struct LivingView {
             for (j, value) in values.enumerated() {
                 guard let value, value > 0 else { continue }
                 let length = min(x + width - start, width * CGFloat(value) / CGFloat(total))
-                let color = i == 0 ? tones[j] : (i == 2 ? tones[3] : tones[1])
+                let color = i == 0 ? tones[j] : (i == 2 ? tones[3] : tones[4])
                 box(rect(start, y, length, 6), color, 1, 2)
+                if i == 0, let pointer, rect(start, y - 6, length, 18).contains(pointer) {
+                    var tip = self
+                    tip.layer = .cardOverlays
+                    let title = DashboardData.memoryLabels[j] + " · " + MonitorFormat.bytes(value)
+                    let bubble = rect(x, y - 34, width, 26)
+                    tip.box(bubble, fg, 1, 8)
+                    tip.text(title, bubble, 11, bg, .center)
+                }
                 start += length
             }
         }
     }
 
-    func footer(_ w: CGFloat, _ y: CGFloat, _ status: String, _ warning: Bool) {
+    func footer(_ w: CGFloat, _ y: CGFloat, _ status: String, _ warning: Bool, _ idle: Bool) {
         box(rect(0, y, w, 1), fg, 0.1)
-        box(rect(25, y + 21, 7, 7), warning ? red : tones[0], 1, 4)
+        box(rect(25, y + 21, 7, 7), warning ? red : (idle ? muted : tones[0]), 1, 4)
         let area = rect(40, y, w - 278, 48)
         text(status, area, 12, warning ? red : muted)
         if enabled {
@@ -306,7 +338,9 @@ struct LivingView {
         for (i, title) in ["GPU  ›", "Inventaris  ›", "keyboard"].enumerated() {
             let r = rect(w - CGFloat([227, 159, 61][i]), y + 6, CGFloat([64, 94, 40][i]), 36)
             let id = "panel.\(i + 4)"
-            if hover == id { box(r, fg, 0.08, 9) }
+            if hover == id || ctx.pressedElementID == id {
+                box(r, fg, ctx.pressedElementID == id ? 0.15 : 0.08, 9)
+            }
             if i == 2 { symbol(title, r.midX, r.midY, fg) }
             else { text(title, r, 12, fg, .center) }
             hit(id, r, DashboardData.names[i + 4])
