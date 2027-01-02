@@ -416,9 +416,9 @@ static NSButton *control(NSView *parent, NSRect frame, NSString *title, id targe
     for (NSButton *button in self.presets) {
         BOOL chosen = active && (button.tag == _awakeState.duration_s || (button.tag == -1 && !matched));
         matched |= chosen;
-        button.layer.backgroundColor = (chosen ? NSColor.labelColor : NSColor.quaternaryLabelColor).CGColor;
+        button.layer.backgroundColor = (chosen ? [NSColor colorWithWhite:0.16 alpha:1] : NSColor.quaternaryLabelColor).CGColor;
         button.attributedTitle = [[NSAttributedString alloc] initWithString:button.title
-            attributes:@{NSForegroundColorAttributeName: chosen ? NSColor.textBackgroundColor : NSColor.labelColor,
+            attributes:@{NSForegroundColorAttributeName: chosen ? NSColor.whiteColor : NSColor.labelColor,
                          NSFontAttributeName: button.font ?: [NSFont systemFontOfSize:12]}];
         [button setAccessibilityValue:@(chosen)];
     }

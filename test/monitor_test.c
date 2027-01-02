@@ -192,7 +192,7 @@ static void test_render_frame_smoke(void) {
     static char fbuf[32768];
     StrBuf sb;
     sb_init(&sb, fbuf, sizeof(fbuf));
-    render_frame(&s, 120, 30, &sb);
+    render_frame(&s, 120, 29, &sb);
     assert(contains(sb.data, "M4 Monitor"));
     assert(contains(sb.data, "load 1.86 1.68 1.66"));
     assert(contains(sb.data, "Total "));
@@ -394,7 +394,7 @@ static void test_high_load_no_dangling_and_fit(void) {
         for (int status = -1; status <= 1; status++) {
             s.snap.smart_status_ok = status;
             sb_init(&sb, fbuf, sizeof(fbuf));
-            render_frame(&s, 120, 30, &sb);
+            render_frame(&s, 120, 29, &sb);
             strip_ansi(sb.data, plain, sizeof(plain));
             char expected[32];
             snprintf(expected, sizeof(expected), "SMART   %s", labels[status + 1]);
@@ -410,7 +410,7 @@ static void test_high_load_no_dangling_and_fit(void) {
 
     s.compact = false;
     sb_init(&sb, fbuf, sizeof(fbuf));
-    render_frame(&s, 120, 30, &sb);
+    render_frame(&s, 120, 29, &sb);
     strip_ansi(sb.data, plain, sizeof(plain));
     assert(contains(plain, "Wear 0%"));
     assert(!contains(plain, "used 0%"));
@@ -425,7 +425,7 @@ static void test_high_load_no_dangling_and_fit(void) {
     s.snap.thermal_state = 1;
     s.snap.low_power_mode = 1;
     sb_init(&sb, fbuf, sizeof(fbuf));
-    render_frame(&s, 120, 30, &sb);
+    render_frame(&s, 120, 29, &sb);
     strip_ansi(sb.data, plain, sizeof(plain));
     assert(!contains(plain, "SoC"));
     assert(contains(plain, "Render  ") && contains(plain, "Tiler   "));
@@ -576,7 +576,7 @@ static void test_system_metrics(void) {
     assert(contains(buf, "wifi_noise: -93 dBm"));
     assert(contains(buf, "power_source: AC Power"));
     sb_init(&out, buf, sizeof(buf));
-    render_frame(&state, 120, 30, &out);
+    render_frame(&state, 120, 29, &out);
     strip_ansi(buf, plain, sizeof(plain));
     assert(contains(plain, "Apple M4"));
     assert(contains(plain, "-52 dBm"));
@@ -711,7 +711,7 @@ static void test_live_contracts(void) {
     static char buf[32768];
     StrBuf out;
     sb_init(&out, buf, sizeof(buf));
-    render_frame(&s, 120, 30, &out);
+    render_frame(&s, 120, 29, &out);
     assert(contains(buf, "11s "));
     assert(!contains(buf, "\x1b[38;2;187;154;247m"));
     assert(contains(buf, "\x1b[38;2;122;162;247m"));
@@ -864,14 +864,14 @@ static void test_standards_compliance(void) {
     static char fbuf[32768];
     StrBuf sb;
     sb_init(&sb, fbuf, sizeof(fbuf));
-    render_frame(&s, 120, 30, &sb);
+    render_frame(&s, 120, 29, &sb);
     assert(contains(sb.data, "\x1b[38;5;"));
     assert(!contains(sb.data, "\x1b[38;2;"));
     assert(contains(sb.data, "50%"));
 
     s.color_depth = COLOR_16;
     sb_init(&sb, fbuf, sizeof(fbuf));
-    render_frame(&s, 120, 30, &sb);
+    render_frame(&s, 120, 29, &sb);
     assert(!contains(sb.data, "\x1b[38;2;"));
     assert(!contains(sb.data, "\x1b[38;5;"));
     assert(contains(sb.data, "\x1b[94m") || contains(sb.data, "\x1b[1;94m") ||
@@ -891,6 +891,19 @@ static void test_living_views(void) {
     assert(state.samples == 60 && state.times[0] == 2000);
     char raw[32768], plain[32768];
     StrBuf out;
+    sb_init(&out, raw, sizeof(raw));
+    // The Ember launch size must use the same panels as a taller window.
+    for (int height = 30; height <= 36; height++) {
+        state.nerd = true;
+        state.diag = true;
+        sb_init(&out, raw, sizeof(raw));
+        render_frame(&state, 120, height, &out);
+        assert(count_lines(raw) <= height);
+        assert(max_line_cols(raw) <= 120);
+        assert(contains(raw, "FAN") && contains(raw, "SMART") && contains(raw, "NETWORK"));
+        assert(contains(raw, "Swap ") && contains(raw, "Session "));
+    }
+    state.nerd = state.diag = false;
     sb_init(&out, raw, sizeof(raw));
     render_frame(&state, 120, 36, &out);
     assert(out.len < 16383);

@@ -40,6 +40,7 @@ jobs:
           make test-ember
           bundle="$RUNNER_TEMP/Applications/Ember.app/Contents"
           "$bundle/MacOS/ember" --version
+          python3 test/ember_terminal.py "$bundle/Helpers/m4-monitor"
           "$bundle/MacOS/ember" --help >/dev/null
           plutil -lint "$bundle/Info.plist"
           icon=$(plutil -extract CFBundleIconFile raw "$bundle/Info.plist")

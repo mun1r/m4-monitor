@@ -24,7 +24,7 @@ Use `--theme light` or `--theme dark` to override automatic detection. SSH sessi
 
 ## Interpret the readings
 
-- **Full view.** At 100 columns by 32 rows or larger, the left column shows CPU, per-core bars, GPU and memory. The right shows system, fan, disk, SMART and network. The CPU and download charts use Braille dots in Unicode mode. Averages and peaks use the last 60 samples and ignore missing values. Smaller terminals combine panels or switch to compact mode.
+- **Full view.** At 100 columns by 30 rows or larger, the left column shows CPU, per-core bars, GPU and memory. The right shows system, fan, disk, SMART and network. The CPU and download charts use Braille dots in Unicode mode and span the available history. The CPU scale adapts to the peak and shows its range next to the statistics. Averages and peaks use the last 60 samples and ignore missing values. Smaller terminals combine panels or switch to compact mode.
 - **Details.** Use 1–8 for CPU, GPU, memory, network, disk, system, fan and SMART respectively. Press j/k to scroll or Esc to return. The overview shows up to 20 cores. Open 1 for all cores.
 - **Shortcuts.** Press ? for help or comma for preferences. T cycles themes, D toggles diagnostics, U toggles ASCII and N toggles optional Nerd Font icons in Unicode mode. Set `M4_NERD_FONT=1` to enable icons at startup.
 - **Export.** Press S to preview, P to freeze or resume, then F for text or G for JSON. Each export creates a private `m4-snapshot-XXXXXX` file in the working directory. On macOS the inventory is fetched when entering inventory views. The serial number is excluded. Use `--json-stream` for continuous output.

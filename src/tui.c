@@ -570,6 +570,10 @@ static const char *format_capacity_val(int64_t used, int64_t total, int64_t pm, 
     return buf;
 }
 
+static bool living_layout(const TuiState *s) {
+    return s->view_w >= 100 && s->view_h >= 30;
+}
+
 static void panel_add_pair(Panel *p, const TuiState *s, int64_t width,
                            const char *k1, const char *v1, uint32_t ink1,
                            const char *k2, const char *v2, uint32_t ink2) {
@@ -579,7 +583,7 @@ static void panel_add_pair(Panel *p, const TuiState *s, int64_t width,
     if (!k2 || !v2) return;
     int64_t right_w = utf8_cols(k2) + utf8_cols(v2);
     int64_t mid = width / 2 + 1;
-    if (s->view_w >= 100 && s->view_h >= 32) mid = width - right_w;
+    if (living_layout(s)) mid = width - right_w;
     if (mid < l->cols + 2) mid = l->cols + 2;
     if (mid + right_w <= width) {
         line_append_spaces(l, mid - l->cols);
@@ -680,7 +684,10 @@ static void chart(Panel *p, const TuiState *s, int channel, int64_t width, int r
     if (!s->samples || width < 8) return;
     char stats[96];
     int64_t peak = statistics(s, channel, stats, sizeof(stats));
-    int64_t ceiling = channel < 2 ? 1000 : peak > 0 ? peak : 1;
+    int64_t ceiling = peak > 0 ? peak : 1;
+    if (channel == 0 && peak >= 0) {
+        ceiling = peak <= 100 ? 100 : peak <= 250 ? 250 : peak <= 500 ? 500 : 1000;
+    }
     int dots = s->ascii ? 1 : 4;
     int cols = width > 66 ? 66 : (int)width;
     int pixels = cols * (s->ascii ? 1 : 2);
@@ -694,8 +701,9 @@ static void chart(Panel *p, const TuiState *s, int channel, int64_t width, int r
             unsigned pattern = 0;
             for (int half = 0; half < (s->ascii ? 1 : 2); half++) {
                 int px = s->ascii ? x : 2*x + half;
-                int slot = (px * 59 + (pixels-1)/2) / (pixels-1) - (60-(int)s->samples);
-                if (slot < 0) continue;
+                // Spread only the recorded window across the graph.
+                if (s->samples == 1 && px != pixels - 1) continue;
+                int slot = (px * ((int)s->samples - 1) + (pixels-1)/2) / (pixels-1);
                 int64_t v = s->values[slot][channel];
                 if (v < 0) continue;
                 int mark = (int)(permille_of(v, ceiling) * (rows*dots-1) / 1000);
@@ -717,6 +725,11 @@ static void chart(Panel *p, const TuiState *s, int channel, int64_t width, int r
     Line *line = panel_add_line(p, width);
     if (line) {
         line_val(line, s, stats);
+        if (channel == 0 && peak >= 0) {
+            char scale[32];
+            snprintf(scale, sizeof(scale), "   0-%" PRId64 "%%", ceiling / 10);
+            if (line_can_fit(line, utf8_cols(scale) + 7)) line_dim(line, s, scale);
+        }
         char span[32];
         format_window_label((s->times[s->samples-1] - s->times[0] + 500)/1000, span, sizeof(span));
         int64_t pad = width - line->cols - utf8_cols(span);
@@ -1167,7 +1180,7 @@ static void add_panel(Column *col, Panel *panel, const TuiState *s, int64_t widt
     static const char *icons[] = {" ", " ", " ", " ", " ", " "};
     static const char *living_icons[] = {" ", " ", " ", " ", "󰈐 ", " ", " ", " "};
     if (s->nerd && !s->ascii) line_acc(h, s, panel->title_hex, false,
-        (s->view_w >= 100 && s->view_h >= 32 ? living_icons : icons)[panel - g_panels]);
+        (living_layout(s) ? living_icons : icons)[panel - g_panels]);
     line_acc(h, s, panel->title_hex, true, panel->title);
     line_acc(h, s, panel->title_hex, false, s->ascii ? " >" : " ›");
     int64_t remaining = width - h->cols;
@@ -1788,7 +1801,7 @@ void render_frame(TuiState *s, int64_t width, int64_t height, StrBuf *frame) {
     emit_row(frame, side_pad, &hdr, NULL, 0);
     int64_t body_budget = height - 2 - (s->diag ? 1 : 0);
 
-    bool living = wide && height >= 32;
+    bool living = living_layout(s);
     if (living) living_panels(s,inner_w);
     else {
         build_cpu(&g_panels[0], s, detailed, tall, inner_w);
